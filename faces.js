@@ -58,7 +58,8 @@ function openSeeker() {
     const question = asked;
     asked = null;
     const spent = performance.now() - now;
-    restUntil = now + Math.max(SEARCH_EVERY, spent * 1.25);
+    // La silhouette doit être récente : elle se repose moins longtemps.
+    restUntil = kind === 'person' ? now + Math.max(40, spent * 0.8) : now + Math.max(SEARCH_EVERY, spent * 1.25);
     if (!error) question?.answer(found, now);
   };
 }

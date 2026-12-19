@@ -246,7 +246,7 @@ function askPerson(frame, paint, zoomed) {
       const mx = Math.floor((540 + (x - 540) * zoomed) / 1080 * 256), my = Math.floor((960 + (y - 960) * zoomed) / 1920 * 256);
       return mx >= 0 && my >= 0 && mx < 256 && my < 256 && pixels[(my * 256 + mx) * 4 + 3] > 200;
     };
-    Object.assign(cutout, { at, zoomed, facing: frame.facing, track: catchUp(makeTrack(frame, 0, 0, 1080, 1920, inside)) });
+    Object.assign(cutout, { at, zoomed, pixels, facing: frame.facing, track: catchUp(makeTrack(frame, 0, 0, 1080, 1920, inside)) });
   });
 }
 
@@ -263,19 +263,23 @@ function paintElsewhere(c, zoomed, paint, drawScene) {
   }
   if (!cutout?.track || cutout.facing !== facing || performance.now() - cutout.at > 2000) return;
   const { width, height } = c.canvas, { mask: { canvas: mask }, person, track, zoomed: before } = cutout;
-  // La silhouette suit la personne jusqu'à l'image du moment, puis découpe cette image-là.
-  const { p, q, e, f } = motionOf(track), k = zoomed / before;
-  const cx = width / 2, cy = height / 2;
-  const x = cx - cx / before, y = cy - cy / before; // coin de l'image fouillée, sans zoom
+  const exact = fineSilhouette(cutout, paint, zoomed);
   person.setTransform(1, 0, 0, 1, 0, 0);
   person.globalCompositeOperation = 'source-over';
   person.clearRect(0, 0, width, height);
-  person.setTransform(p * k, q * k, -q * k, p * k, cx + (p * x - q * y + e - cx) * zoomed, cy + (q * x + p * y + f - cy) * zoomed);
-  person.drawImage(mask, 0, 0, width, height);
-  // Le corps continue hors de l'image : sans ça, un liseré de décor apparaîtrait au bord en bougeant.
-  person.drawImage(mask, 0, 254, 256, 1, 0, height - 2, width, 300);
-  person.drawImage(mask, 0, 0, 1, 256, -300, 0, 302, height);
-  person.drawImage(mask, 255, 0, 1, 256, width - 2, 0, 302, height);
+  if (exact) person.drawImage(exact, 0, 0, width, height);
+  else {
+    // Sans carte graphique : la silhouette grossière suit la personne d'un bloc.
+    const { p, q, e, f } = motionOf(track), k = zoomed / before;
+    const cx = width / 2, cy = height / 2;
+    const x = cx - cx / before, y = cy - cy / before; // coin de l'image fouillée, sans zoom
+    person.setTransform(p * k, q * k, -q * k, p * k, cx + (p * x - q * y + e - cx) * zoomed, cy + (q * x + p * y + f - cy) * zoomed);
+    person.drawImage(mask, 0, 0, width, height);
+    // Le corps continue hors de l'image : sans ça, un liseré de décor apparaîtrait au bord en bougeant.
+    person.drawImage(mask, 0, 254, 256, 1, 0, height - 2, width, 300);
+    person.drawImage(mask, 0, 0, 1, 256, -300, 0, 302, height);
+    person.drawImage(mask, 255, 0, 1, 256, width - 2, 0, 302, height);
+  }
   person.setTransform(1, 0, 0, 1, 0, 0);
   person.globalCompositeOperation = 'source-in';
   person.drawImage(c.canvas, 0, 0);
@@ -283,7 +287,9 @@ function paintElsewhere(c, zoomed, paint, drawScene) {
   drawScene(c, performance.now() / 1000);
   c.restore();
   c.drawImage(person.canvas, 0, 0);
-}/** Suite de nombres toujours identique : le décor ne change pas d'une image à l'autre. */
+}
+
+/** Suite de nombres toujours identique : le décor ne change pas d'une image à l'autre. */
 function steadyRandom(seed) {
   let value = seed;
   return () => {

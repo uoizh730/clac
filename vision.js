@@ -230,18 +230,58 @@ function findFaces(image, now, fresh, hints = []) {
 }
 
 const person = new Float32Array(256 * 256);
+const stack = new Int32Array(256 * 256);
+
+/** Parcourt chaque morceau d'un seul tenant où `inside` est vrai : `done(début, fin)` dans `stack`. */
+function eachPiece(inside, done) {
+  const seen = new Uint8Array(256 * 256);
+  let end = 0;
+  for (let first = 0; first < seen.length; first += 1) {
+    if (seen[first] || !inside(first)) continue;
+    const start = end;
+    stack[end++] = first;
+    seen[first] = 1;
+    for (let k = start; k < end; k += 1) {
+      const at = stack[k], x = at % 256;
+      for (const next of [x > 0 ? at - 1 : -1, x < 255 ? at + 1 : -1, at - 256, at + 256]) {
+        if (next < 0 || next >= seen.length || seen[next] || !inside(next)) continue;
+        seen[next] = 1;
+        stack[end++] = next;
+      }
+    }
+    done(start, end);
+  }
+}
 
 /** Transparence de chaque point : 255 sur la personne, 0 sur le décor. */
 function findPerson(image, now, fresh) {
   const result = models.person.segment(image), found = result.confidenceMasks[0].getAsFloat32Array();
-  const pixels = new Uint8ClampedArray(256 * 256 * 4), keep = fresh ? 1 : 0.8;
   for (let i = 0; i < person.length; i += 1) {
-    // Un peu de mémoire d'une image à l'autre : les bords ne tremblent pas.
-    person[i] += (found[i] - person[i]) * keep;
-    const part = Math.min(1, Math.max(0, (person[i] - 0.4) / 0.35));
-    pixels[i * 4 + 3] = part * part * (3 - 2 * part) * 255;
+    // Les bords immobiles ne tremblent pas ; ce qui bouge change tout de suite, sans traînée.
+    const gap = found[i] - person[i];
+    person[i] += gap * (fresh ? 1 : Math.min(1, 0.5 + Math.abs(gap) * 1.5));
   }
   result.close();
+
+  // Seulement la personne : les bouts isolés du décor partent, les petits trous dans le corps se bouchent.
+  const pieces = [];
+  eachPiece((i) => person[i] > 0.25, (start, end) => {
+    let solid = 0;
+    for (let k = start; k < end; k += 1) if (person[stack[k]] > 0.5) solid += 1;
+    pieces.push({ solid, list: stack.slice(start, end) });
+  });
+  const biggest = Math.max(0, ...pieces.map(({ solid }) => solid));
+  const clean = Float32Array.from(person);
+  for (const { solid, list } of pieces) if (solid < biggest * 0.12) for (const i of list) clean[i] = 0;
+  eachPiece((i) => clean[i] <= 0.5, (start, end) => {
+    if (end - start < 120) for (let k = start; k < end; k += 1) clean[stack[k]] = 1;
+  });
+
+  const pixels = new Uint8ClampedArray(256 * 256 * 4);
+  for (let i = 0; i < clean.length; i += 1) {
+    const part = Math.min(1, Math.max(0, (clean[i] - 0.35) / 0.45));
+    pixels[i * 4 + 3] = part * part * (3 - 2 * part) * 255;
+  }
   return pixels;
 }
 
