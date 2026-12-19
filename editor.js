@@ -25,7 +25,6 @@ const GRADES = [
     tints: [tint('saturation', '#808080', 0.45), tint('soft-light', '#c87828', 0.5), tint('lighten', '#38281e')],
   },
   { name: 'Éclatant', tints: [tint('saturation', '#ff0000', 0.35), tint('soft-light', '#ffffff', 0.12)] },
-  { name: 'Date et heure', tints: [], dated: true },
 ];
 let gradeIndex = 0;
 
@@ -59,10 +58,8 @@ function chooseGrade(index) {
   const wasOff = !GRADES[gradeIndex].tints.length;
   gradeIndex = next;
   edits += 1;
-  if (GRADES[next].dated) $('toast').classList.remove('visible'); // il cacherait l'heure
-  else toast(GRADES[next].name, 900);
+  toast(GRADES[next].name, 900);
   if (wasOff) showGrade();
-  showStamp();
 }
 
 // --- Textes -----------------------------------------------------------------
@@ -84,9 +81,10 @@ let current = null;      // texte en cours d'écriture
 let style = { font: 0, color: COLORS[0], back: null };
 let painting = 'color';  // ce que changent les pastilles : 'color' (texte) ou 'back' (fond)
 let stamp = null;        // date et heure, déplaçable comme un texte
+let stampOn = false;
 
 /** Tout ce qui est posé sur l'image, du dessous vers le dessus. */
-const layers = () => (stamp && GRADES[gradeIndex].dated ? [stamp, ...texts] : texts);
+const layers = () => (stampOn ? [stamp, ...texts] : texts);
 
 function wrapLines(c, value) {
   const lines = [];
@@ -138,9 +136,10 @@ function drawSprite(text) {
 }
 
 /** Date et heure de la prise, en haut au milieu tant qu'on ne les a pas bougées. */
-function showStamp() {
-  const shown = Boolean(GRADES[gradeIndex].dated && capture);
-  if (shown && !stamp) {
+function toggleStamp() {
+  stampOn = !stampOn;
+  edits += 1;
+  if (!stamp) {
     const sprite = document.createElement('canvas');
     sprite.className = 'sprite';
     const { takenAt } = capture;
@@ -164,7 +163,8 @@ function showStamp() {
     layer.prepend(sprite);
     placeSprite(stamp);
   }
-  if (stamp) stamp.sprite.hidden = !shown;
+  stamp.sprite.hidden = !stampOn;
+  byId('date').classList.toggle('on', stampOn);
 }
 
 function placeSprite({ sprite, x, y, angle, scale }) {
@@ -263,6 +263,7 @@ byId('paint-back').addEventListener('click', () => { painting = 'back'; showStyl
 for (const id of ['fonts', 'colors', 'targets']) {
   byId(id).addEventListener('pointerdown', (event) => event.preventDefault());
 }
+byId('date').addEventListener('click', toggleStamp);
 byId('add-text').addEventListener('click', () => openWriter());
 byId('text-done').addEventListener('click', closeWriter);
 
@@ -338,14 +339,15 @@ async function renderPhoto() {
   const c = canvas.getContext('2d', { alpha: false });
   c.drawImage(photo, 0, 0);
   paintGrade(c);
+  paintDrawing(c);
   paintTexts(c);
   return (await fetch(canvas.toDataURL('image/jpeg', 0.95))).blob();
 }
 
 /** Refait les images avec les retouches. Le son est recopié tel quel, sans être réencodé. */
-async function renderVideo(onProgress) {
+async function renderVideo(file, onProgress) {
   const M = await import(MEDIABUNNY);
-  const input = new M.Input({ source: new M.BlobSource(capture.file), formats: M.ALL_FORMATS });
+  const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
   const output = new M.Output({ format: new M.Mp4OutputFormat(), target: new M.BufferTarget() });
   const canvas = makeCanvas(1080, 1920);
   const c = canvas.getContext('2d', { alpha: false });
@@ -360,6 +362,7 @@ async function renderVideo(onProgress) {
       process(sample) {
         sample.draw(c, 0, 0, canvas.width, canvas.height);
         paintGrade(c);
+        paintDrawing(c);
         paintTexts(c);
         return canvas;
       },
@@ -374,13 +377,14 @@ async function renderVideo(onProgress) {
 
 /** Le fichier à enregistrer : l'original s'il n'y a aucune retouche. */
 async function fileToSave(onProgress) {
-  if (!gradeIndex && !texts.length) return capture.file;
-  if (rendered?.edits === edits) return rendered.file;
+  const version = edits, isVideo = !clip.hidden;
+  const { file } = await currentClip();
+  if (!gradeIndex && !texts.length && !strokes.length) return file;
+  if (rendered?.edits === version) return rendered.file;
 
-  const version = edits, { file } = capture, isVideo = !clip.hidden;
   if (isVideo) clip.pause();
   try {
-    const blob = isVideo ? await renderVideo(onProgress) : await renderPhoto();
+    const blob = isVideo ? await renderVideo(file, onProgress) : await renderPhoto();
     const name = file.name.replace(/\.\w+$/, isVideo ? '.mp4' : '.jpg');
     rendered = { edits: version, file: new File([blob], name, { type: blob.type }) };
     return rendered.file;
@@ -396,10 +400,14 @@ function cancelRender() {
 
 function resetEditor() {
   cancelRender();
+  resetDrawing();
+  resetVoice();
   texts.forEach(({ sprite }) => sprite.remove());
   texts = [];
   stamp?.sprite.remove();
   stamp = null;
+  stampOn = false;
+  byId('date').classList.remove('on');
   rendered = null;
   current = held = null;
   fingers.clear();

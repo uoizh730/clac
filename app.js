@@ -379,6 +379,7 @@ let lightChange = Promise.resolve();
 /** Arrière : la lampe du téléphone. Avant : il n'y en a pas, l'écran éclaire en blanc. */
 function setLight(on) {
   stage.classList.toggle('screen-light', on && facing === 'user');
+  stage.classList.toggle('photo-light', state === 'flashing');
   const track = videoTrack;
   if (facing === 'user' || !track?.getCapabilities?.().torch) return Promise.resolve();
   lightChange = lightChange.then(() => track.applyConstraints({
@@ -395,6 +396,10 @@ function updateLight() {
 /** Comme l'appareil photo : un premier éclair court, puis le vrai, le temps que l'image s'adapte. */
 async function flashForPhoto() {
   await setLight(true);
+  if (facing === 'user') {
+    await pauseFor(800); // l'écran éclaire moins qu'une lampe : la caméra a besoin de s'adapter
+    return;
+  }
   await pauseFor(220);
   await setLight(false);
   await pauseFor(120);
@@ -542,6 +547,7 @@ function showReview(blob, kind) {
   // Micro coupé pendant l'aperçu : sinon l'iPhone lit le son tout bas, comme en appel.
   releaseMicrophone();
 
+  $('voice').hidden = kind !== 'video';
   photo.hidden = kind !== 'photo';
   clip.hidden = kind !== 'video';
   if (kind === 'photo') {
@@ -552,10 +558,12 @@ function showReview(blob, kind) {
   review.hidden = false;
 }
 
-function playClip() {
+async function playClip() {
+  const current = capture, { url } = await currentClip();
+  if (capture !== current || document.hidden) return;
   $('unmute').hidden = true;
   clip.muted = false;
-  clip.src = capture.url;
+  clip.src = url;
   clip.play().catch((error) => {
     if (error.name === 'AbortError') return;
     // L'iPhone veut un toucher pour mettre le son : on lit en muet et on le propose.

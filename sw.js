@@ -1,10 +1,11 @@
 // Ouvre l'app tout de suite depuis le cache, et récupère la nouvelle version pour la prochaine fois.
-const CACHE = 'snoop-8';
-const FILES = ['./', 'style.css', 'faces.js', 'editor.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const CACHE = 'snoop-9';
+const FILES = ['./', 'style.css', 'faces.js', 'editor.js', 'drawing.js', 'voices.js', 'voice-worker.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 const LIBRARIES = [
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@',
   'https://cdn.jsdelivr.net/npm/mediabunny@',
+  'https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@',
   'https://storage.googleapis.com/mediapipe-models/',
 ];
 

@@ -4,6 +4,8 @@
 const MEDIAPIPE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/'
   + 'face_landmarker/float16/1/face_landmarker.task';
+const FINDER_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/'
+  + 'blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
 
 // Pour ajouter un filtre : une entrée ici, et son rendu dans paintCameraFilter.
 const CAMERA_FILTERS = [
@@ -19,12 +21,11 @@ let cameraFilter = 0;
 
 // --- Détection --------------------------------------------------------------
 
-const FACE_HOLD = 400; // ms : un visage perdu de vue un instant reste caché
-const FACE_OVAL = [
-  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
-  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
-]; // contour du visage, du front au menton, sans cheveux ni oreilles
-let faceDetector = null;
+const FACE_HOLD = 1200; // ms : un visage perdu de vue un instant reste caché
+// De combien le flou dépasse le contour mesuré, vers le front, le menton et les oreilles.
+const COVER_TOP = 0.3, COVER_CHIN = 0.12, COVER_SIDES = 0.22;
+// Ovale de secours, par rapport au carré que donne le détecteur.
+const OVAL_WIDTH = 1.25, OVAL_HEIGHT = 1.6, OVAL_MIDDLE = 0.4;let faceDetector = null;
 let faceLoading = null;
 let faces = [];        // { points, x, y, w, h, vx, vy, seen } en pixels de l'image sans zoom
 let faceScan = 0;
@@ -41,15 +42,23 @@ const blocksCtx = blocks.getContext('2d', { alpha: false });
 
 function loadFaceDetector() {
   faceLoading ??= (async () => {
-    const { FilesetResolver, FaceLandmarker } = await import(`${MEDIAPIPE}/vision_bundle.mjs`);
+    const { FilesetResolver, FaceLandmarker, FaceDetector } = await import(`${MEDIAPIPE}/vision_bundle.mjs`);
     const files = await FilesetResolver.forVisionTasks(`${MEDIAPIPE}/wasm`);
-    faceDetector = await FaceLandmarker.createFromOptions(files, {
-      baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'CPU' },
-      runningMode: 'IMAGE',
-      numFaces: 5,
-      minFaceDetectionConfidence: 0.4,
-      minFacePresenceConfidence: 0.6,
-    });
+    const [outline, finder] = await Promise.all([
+      FaceLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'CPU' },
+        runningMode: 'IMAGE',
+        numFaces: 3,
+        minFaceDetectionConfidence: 0.4,
+        minFacePresenceConfidence: 0.6,
+      }),
+      FaceDetector.createFromOptions(files, {
+        baseOptions: { modelAssetPath: FINDER_MODEL, delegate: 'CPU' },
+        runningMode: 'IMAGE',
+        minDetectionConfidence: 0.35,
+      }),
+    ]);
+    faceDetector = { outline, finder };
   })().catch((error) => {
     faceLoading = null;
     throw error;
@@ -57,55 +66,95 @@ function loadFaceDetector() {
   return faceLoading;
 }
 
-/** Cherche des visages dans un morceau de `probe`, et renvoie leurs contours. */
-function detectIn(left, top, width, height) {
-  const unit = 1080 / probe.width;
-  let image = probe;
-  if (width < probe.width || height < probe.height) {
-    squareCtx.drawImage(probe, left, top, width, height, 0, 0, 256, 256);
-    image = square;
-  }
-  return faceDetector.detect(image).faceLandmarks.map((landmarks) => {
-    const points = FACE_OVAL.map((index) => ({
-      x: (left + landmarks[index].x * width) * unit,
-      y: (top + landmarks[index].y * height) * unit,
-    }));
-    const xs = points.map(({ x }) => x), ys = points.map(({ y }) => y);
-    const x = Math.min(...xs), y = Math.min(...ys);
-    return { points, x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-  }).filter(({ w, h }) => w > 20 && h / w > 0.75 && h / w < 2.4);
+/** Prépare un morceau de `probe` pour les détecteurs. */
+function cutZone([left, top, width, height]) {
+  if (width === probe.width && height === probe.height) return probe;
+  squareCtx.drawImage(probe, left, top, width, height, 0, 0, 256, 256);
+  return square;
 }
 
-/** Regarde de près autour d'un visage. */
-function lookCloser(face) {
-  const unit = 1080 / probe.width;
-  const size = Math.min(720, Math.max(120, Math.max(face.w, face.h) / unit * 2.2));
-  const left = Math.min(720 - size, Math.max(0, (face.x + face.w / 2) / unit - size / 2));
-  const top = Math.min(1280 - size, Math.max(0, (face.y + face.h / 2) / unit - size / 2));
-  return detectIn(left, top, size, size);
+/** Plus petite forme sans creux qui contient tous les points. */
+function wrapPoints(points) {
+  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  const side = (list) => {
+    const kept = [];
+    for (const point of list) {
+      while (kept.length > 1) {
+        const a = kept.at(-2), b = kept.at(-1);
+        if ((b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x) > 0) break;
+        kept.pop();
+      }
+      kept.push(point);
+    }
+    return kept.slice(0, -1);
+  };
+  return [...side(sorted), ...side(sorted.reverse())];
 }
 
-const isSameFace = (one, two) => Math.max(one.w / two.w, two.w / one.w) < 1.7 && Math.hypot(
+function toFace(points) {
+  const xs = points.map(({ x }) => x), ys = points.map(({ y }) => y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { points, x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+/** Contours précis des visages : de la racine des cheveux au menton et d'une oreille à l'autre. */
+function outlinesIn(zone, image) {
+  const [left, top, width, height] = zone, unit = 1080 / probe.width;
+  return faceDetector.outline.detect(image).faceLandmarks.map((landmarks) => {
+    const points = landmarks.map(({ x, y }) => ({ x: (left + x * width) * unit, y: (top + y * height) * unit }));
+    const brow = points[10], chin = points[152];
+    const cx = (brow.x + chin.x) / 2, cy = (brow.y + chin.y) / 2;
+    const half = Math.hypot(brow.x - chin.x, brow.y - chin.y) / 2 || 1;
+    const ux = (brow.x - chin.x) / 2 / half, uy = (brow.y - chin.y) / 2 / half; // vers le haut de la tête
+    // Les points s'arrêtent sous les cheveux et avant les oreilles : on déborde un peu partout, surtout en haut.
+    return toFace(wrapPoints(points.map(({ x, y }) => {
+      const up = (x - cx) * ux + (y - cy) * uy, across = (y - cy) * ux - (x - cx) * uy;
+      const newUp = up > 0 ? up * (1 + COVER_TOP) : up * (1 + COVER_CHIN);
+      const newAcross = across * (1 + COVER_SIDES);
+      return { x: cx + newUp * ux - newAcross * uy, y: cy + newUp * uy + newAcross * ux };
+    })));
+  }).filter(({ w, h }) => w > 20 && h / w > 0.6 && h / w < 3.2);
+}
+
+/** Visages trouvés sans contour précis : marche aussi de profil ou à moitié caché. */
+function ovalsIn(zone, image, confidence) {
+  const [left, top, width, height] = zone, unit = 1080 / probe.width;
+  const sx = width / image.width * unit, sy = height / image.height * unit;
+  return faceDetector.finder.detect(image).detections
+    .filter(({ categories }) => categories[0].score >= confidence)
+    .map(({ boundingBox: box }) => {
+      const cx = left * unit + (box.originX + box.width / 2) * sx, cy = top * unit + (box.originY + box.height * OVAL_MIDDLE) * sy;
+      const rx = box.width * sx * OVAL_WIDTH / 2, ry = box.height * sy * OVAL_HEIGHT / 2;
+      return toFace(Array.from({ length: 32 }, (_, i) => {
+        const angle = i / 16 * Math.PI;
+        return { x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) };
+      }));
+    });
+}
+
+const isSameFace = (one, two) => Math.max(one.w / two.w, two.w / one.w) < 2 && Math.hypot(
   one.x + one.w / 2 - two.x - two.w / 2,
   one.y + one.h / 2 - two.y - two.h / 2,
 ) < Math.max(one.w, two.w) * 0.8;
 
-function rememberFaces(found, now) {
-  for (let face of found) {
-    const known = faces.find((other) => isSameFace(other, face));
-    if (known) {
-      const elapsed = now - known.seen;
-      if (elapsed > 0) {
-        face.vx = (face.x + face.w / 2 - known.x - known.w / 2) / elapsed;
-        face.vy = (face.y + face.h / 2 - known.y - known.h / 2) / elapsed;
-      }
-      Object.assign(known, face, { seen: now });
-      continue;
-    }
-    // Nouveau : on vérifie tout de suite de plus près, pour ne pas prendre un objet pour un visage.
-    const confirmed = lookCloser(face).find((other) => isSameFace(other, face));
-    if (confirmed) faces.push({ ...confirmed, vx: 0, vy: 0, seen: now });
+/** Regarde de près autour d'un visage : contour précis si possible, ovale sinon. */
+function lookCloser(face, confidence) {
+  const unit = 1080 / probe.width;
+  const size = Math.min(720, Math.max(120, Math.max(face.w, face.h) / unit * 2));
+  const left = Math.min(720 - size, Math.max(0, (face.x + face.w / 2) / unit - size / 2));
+  const top = Math.min(1280 - size, Math.max(0, (face.y + face.h / 2) / unit - size / 2));
+  const zone = [left, top, size, size], image = cutZone(zone);
+  return outlinesIn(zone, image).find((other) => isSameFace(other, face))
+    ?? ovalsIn(zone, image, confidence).find((other) => isSameFace(other, face));
+}
+
+function moveFace(known, found, now) {
+  const elapsed = now - known.seen;
+  if (elapsed > 0) {
+    known.vx = (found.x + found.w / 2 - known.x - known.w / 2) / elapsed;
+    known.vy = (found.y + found.h / 2 - known.y - known.h / 2) / elapsed;
   }
+  Object.assign(known, found, { seen: now });
 }
 
 // Morceaux de l'image fouillés à tour de rôle : un grand pour les visages proches,
@@ -119,8 +168,19 @@ for (const top of [300, 580, 20, 860]) {
 function scanNext(now) {
   const turn = faceScan++;
   const zones = turn % 2 ? SMALL_ZONES : BIG_ZONES;
-  rememberFaces(detectIn(...zones[(turn >> 1) % zones.length]), now);
+  const zone = zones[(turn >> 1) % zones.length];
+  for (const found of ovalsIn(zone, cutZone(zone), 0.45)) {
+    const known = faces.find((face) => isSameFace(face, found));
+    if (known) {
+      if (now - known.seen > 100) moveFace(known, found, now);
+      continue;
+    }
+    // Nouveau : on vérifie tout de suite de plus près, pour ne pas prendre un objet pour un visage.
+    const confirmed = lookCloser(found, 0.7);
+    if (confirmed) faces.push({ ...confirmed, vx: 0, vy: 0, seen: now });
+  }
 }
+
 function findFaces(paint) {
   const now = performance.now();
   paint(probeCtx, probe.width, probe.height, 1);
@@ -130,7 +190,8 @@ function findFaces(paint) {
   const slow = faceCost > 14; // ms par recherche : sur un téléphone lent on en fait moins
   let searches = 0;
   if (oldest && (!slow || faceTurn++ % 3)) {
-    rememberFaces(lookCloser(oldest).filter((face) => isSameFace(face, oldest)), now);
+    const found = lookCloser(oldest, 0.35);
+    if (found) moveFace(oldest, found, now);
     searches += 1;
   }
   while (searches < (slow ? 1 : 2)) {
@@ -139,7 +200,6 @@ function findFaces(paint) {
   }
   faceCost += ((performance.now() - now) / searches - faceCost) * 0.1;
 }
-
 // --- Rendu ------------------------------------------------------------------
 
 /** Remplace la zone par de gros carrés de couleur moyenne : les traits sont détruits pour de bon. */
@@ -185,13 +245,14 @@ function paintNoFace(c, zoomed, paint) {
     const cx = face.x + face.w / 2, cy = face.y + face.h / 2;
     const toX = (x) => width / 2 + (cx + (x - cx) * grow + face.vx * age - width / 2) * zoomed;
     const toY = (y) => height / 2 + (cy + (y - cy) * grow + face.vy * age - height / 2) * zoomed;
-    const size = face.w * grow * zoomed / 5;
+    // De profil le visage est étroit : les carrés gardent la taille d'un visage de face.
+    const size = Math.max(face.w, face.h * 0.7) * grow * zoomed / 5;
     c.save();
     c.beginPath();
     for (const { x, y } of face.points) c.lineTo(toX(x), toY(y));
     c.closePath();
     c.clip();
-    pixelate(c, toX(face.x), toY(face.y), 5, Math.ceil(face.h / face.w * 5), size);
+    pixelate(c, toX(face.x), toY(face.y), Math.ceil(face.w * grow * zoomed / size), Math.ceil(face.h * grow * zoomed / size), size);
     c.restore();
   }
   showFilterStatus(faces.length ? '' : 'Aucun visage détecté');

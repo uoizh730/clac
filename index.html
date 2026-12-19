@@ -13,6 +13,9 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "mediabunny": "https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs" } }
+</script>
 </head>
 <body>
 <main id="stage">
@@ -52,13 +55,32 @@
     <img id="photo" alt="Photo prise" hidden>
     <video id="clip" playsinline loop disableremoteplayback hidden></video>
     <canvas id="graded" width="540" height="960" hidden></canvas>
+    <canvas id="drawing" width="1080" height="1920"></canvas>
     <div id="layer"></div>
     <button id="add-text" class="round right" aria-label="Ajouter un texte">T</button>
+    <button id="draw" class="round right" aria-label="Dessiner">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z"/></svg>
+    </button>
+    <button id="date" class="round right" aria-label="Ajouter la date et l'heure">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+    </button>
+    <button id="voice" class="round right" aria-label="Changer la voix">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M7.500 7v10M12 3v18M16.500 7v10M21 10v4"/></svg>
+    </button>
+    <div id="voices" class="choices"></div>
     <button id="discard" class="round" aria-label="Supprimer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
     <button id="unmute" class="pill" hidden>Mettre le son</button>
     <button id="save" class="pill">Enregistrer</button>
+    <div id="pens">
+      <button id="undo" class="round" aria-label="Annuler le dernier trait">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+      </button>
+      <button id="draw-done" class="pill">OK</button>
+      <div id="pen-sizes"></div>
+      <div id="pen-colors" class="choices"></div>
+    </div>
     <div id="writer" hidden>
       <button id="text-done" class="pill">OK</button>
       <textarea id="writing" rows="3" placeholder="Écris ici" autocapitalize="sentences" spellcheck="false"></textarea>
@@ -75,6 +97,8 @@
 </main>
 <script src="faces.js"></script>
 <script src="editor.js"></script>
+<script src="drawing.js"></script>
+<script src="voices.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
