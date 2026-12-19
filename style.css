@@ -67,10 +67,11 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
 #lock {
   position: absolute;
   left: 50%;
-  bottom: 59px;
-  width: 30px;
-  height: 30px;
-  margin-left: 95px;
+  bottom: 44px;
+  width: 60px;
+  height: 60px;
+  margin-left: 80px;
+  padding: 15px;
   fill: none;
   stroke: #fff;
   stroke-width: 2;
@@ -85,6 +86,31 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
 #shackle { stroke-dasharray: 16 40; }
 .recording #lock { opacity: 1; }
 .locked #shackle { stroke-dasharray: none; }
+.locked #lock { pointer-events: auto; touch-action: none; }
+#lock svg { display: block; }
+
+#pause {
+  position: absolute;
+  left: 50%;
+  bottom: 48px;
+  width: 52px;
+  height: 52px;
+  margin-left: -136px;
+  padding: 13px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / .4);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .2s;
+}
+.recording #pause { opacity: 1; visibility: visible; }
+#pause svg { display: block; }
+#pause-bars { stroke: #fff; stroke-width: 4; stroke-linecap: round; }
+#resume-dot { fill: #ff3b30; display: none; }
+.paused #pause-bars { display: none; }
+.paused #resume-dot { display: block; }
+.paused #pause { background: #fff; }
+.paused #core { opacity: .35; }
 
 #zoom {
   position: absolute;

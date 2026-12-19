@@ -2,6 +2,7 @@
 
 const HOLD_DELAY = 250;      // ms avant qu'un appui devienne une vidéo
 const LOCK_DISTANCE = 70;    // px à glisser vers la droite pour verrouiller
+const UNLOCK_DISTANCE = 35;  // px du bouton où le cadenas se libère
 const MIN_RECORDING = 500;   // ms
 const MAX_ZOOM = 6;
 const ZOOM_DOUBLE = 110;     // px à glisser vers le haut pour doubler le zoom
@@ -453,9 +454,18 @@ function stopRecording() {
   if (wait) setTimeout(stop, wait); else stop();
 }
 
+/** Coupe la vidéo sans l'arrêter : la suite se colle dans le même fichier. */
+function togglePause() {
+  if (state !== 'recording') return;
+  const pausing = recorder.state === 'recording';
+  if (pausing) recorder.pause(); else recorder.resume();
+  stage.classList.toggle('paused', pausing);
+  $('pause').setAttribute('aria-label', pausing ? 'Reprendre la vidéo' : 'Mettre la vidéo en pause');
+}
+
 function setRecordingLook(on) {
   stage.classList.toggle('recording', on);
-  if (!on) stage.classList.remove('locked');
+  if (!on) stage.classList.remove('locked', 'paused');
   shutter.setAttribute('aria-label', on ? 'Arrêter la vidéo' : 'Prendre une photo, ou maintenir pour filmer');
 }
 
@@ -481,17 +491,34 @@ function showReview(blob, kind) {
   clip.hidden = kind !== 'video';
   if (kind === 'photo') {
     photo.src = capture.url;
-  } else {
-    clip.muted = false;
-    clip.src = capture.url;
-    clip.play().catch(() => {
-      // L'iPhone veut un toucher pour mettre le son : on lit en muet et on le propose.
-      clip.muted = true;
-      $('unmute').hidden = false;
-      clip.play().catch(() => {});
-    });
+  } else if (!document.hidden) {
+    playClip();
   }
   review.hidden = false;
+}
+
+function playClip() {
+  $('unmute').hidden = true;
+  clip.muted = false;
+  clip.src = capture.url;
+  clip.play().catch((error) => {
+    if (error.name === 'AbortError') return;
+    // L'iPhone veut un toucher pour mettre le son : on lit en muet et on le propose.
+    clip.muted = true;
+    $('unmute').hidden = false;
+    clip.play().catch(() => {});
+  });
+}
+
+/** Vide le lecteur : tant qu'une vidéo est chargée, l'iPhone l'affiche sur l'écran verrouillé. */
+function unloadClip() {
+  clip.pause();
+  clip.removeAttribute('src');
+  clip.load();
+  if (navigator.mediaSession) {
+    navigator.mediaSession.metadata = null;
+    navigator.mediaSession.playbackState = 'none';
+  }
 }
 
 function unmute() {
@@ -505,9 +532,7 @@ function closeReview() {
   review.hidden = true;
   $('unmute').hidden = true;
   setZoom(1);
-  clip.pause();
-  clip.removeAttribute('src');
-  clip.load();
+  unloadClip();
   photo.removeAttribute('src');
   if (capture) URL.revokeObjectURL(capture.url);
   capture = null;
@@ -524,6 +549,7 @@ let saving = false;
 async function save() {
   if (!capture || saving) return;
   saving = true;
+  $('save').textContent = 'Chargement…';
   try {
     if (navigator.canShare?.({ files: [capture.file] })) {
       // Le web n'a pas accès à la galerie : on passe par « Enregistrer » du menu iPhone.
@@ -536,11 +562,13 @@ async function save() {
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
     closeReview();
+    toast('C’est bon ✓');
   } catch (error) {
     // Menu fermé sans rien choisir : on garde l'aperçu, rien n'est perdu.
     if (error.name !== 'AbortError') toast('Pas enregistré, réessaie');
   } finally {
     saving = false;
+    $('save').textContent = 'Enregistrer';
   }
 }
 
@@ -582,16 +610,43 @@ shutter.addEventListener('pointerdown', (event) => {
   }, HOLD_DELAY);
 });
 
-shutter.addEventListener('pointermove', (event) => {
-  if (event.pointerId !== pressPointer || press !== 'recording') return;
+function moveShutter(event) {
+  if (event.pointerId !== pressPointer) return;
   const right = event.clientX - pressX, up = pressY - event.clientY;
+  if (press === 'locked' && right < UNLOCK_DISTANCE) {
+    // Retour du cadenas vers le bouton : c'est de nouveau le doigt qui filme.
+    press = 'recording';
+    stage.classList.remove('locked');
+  }
+  if (press !== 'recording') return;
   if (right >= LOCK_DISTANCE && right > Math.abs(up) * 0.6) {
     press = 'locked';
     stage.classList.add('locked');
   } else if (Math.abs(up) > Math.abs(right)) {
     zoomByDrag(pressZoom, up);
   }
+}
+shutter.addEventListener('pointermove', moveShutter);
+
+// Doigt déjà levé : on attrape le cadenas et on le ramène sur le bouton pour déverrouiller.
+const lock = $('lock');
+lock.addEventListener('pointerdown', (event) => {
+  if (press !== 'free' || pressPointer !== null) return;
+  pressPointer = event.pointerId;
+  lock.setPointerCapture(event.pointerId);
+  const box = shutter.getBoundingClientRect();
+  press = 'locked';
+  pressX = box.left + box.width / 2;
+  pressY = event.clientY;
+  pressZoom = zoom;
 });
+lock.addEventListener('pointermove', moveShutter);
+lock.addEventListener('pointerup', releaseShutter);
+lock.addEventListener('pointercancel', releaseShutter);
+
+// pointerdown et pas click : l'iPhone n'envoie pas de click si un autre doigt filme déjà.
+$('pause').addEventListener('pointerdown', togglePause);
+$('pause').addEventListener('click', (event) => { if (event.detail === 0) togglePause(); });
 
 function releaseShutter(event) {
   if (event.pointerId !== pressPointer) return;
@@ -599,6 +654,12 @@ function releaseShutter(event) {
   const previous = press;
   if (previous === 'locked') {
     press = 'free';
+    return;
+  }
+  if (previous === 'recording' && recorder.state === 'paused') {
+    // Doigt levé pendant une pause : la vidéo reste ouverte, verrouillée, en attendant la suite.
+    press = 'free';
+    stage.classList.add('locked');
     return;
   }
   resetShutter();
@@ -649,7 +710,7 @@ view.addEventListener('pointerup', (event) => {
 let focusTimer;
 
 // Bloque le zoom, la loupe et le menu de Safari sur la caméra et le bouton.
-for (const element of [view, shutter]) {
+for (const element of [view, shutter, lock, $('pause')]) {
   element.addEventListener('touchstart', (event) => event.preventDefault(), { passive: false });
 }
 document.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -671,10 +732,11 @@ document.addEventListener('visibilitychange', () => {
     stopRecording();
     if (recorder && recorder.state !== 'inactive') recorder.stop();
     releaseDevices();
+    unloadClip();
   } else {
     if (audioTrack) wakeAudio();
     reopenIfNeeded();
-    if (state === 'reviewing' && !clip.hidden) clip.play().catch(() => {});
+    if (state === 'reviewing' && !clip.hidden) playClip();
   }
 });
 

@@ -22,10 +22,18 @@
   <span id="zoom" aria-hidden="true"></span>
   <span id="focus" aria-hidden="true"></span>
 
-  <svg id="lock" viewBox="0 0 24 24" aria-hidden="true">
-    <rect x="5" y="11" width="14" height="10" rx="2.5"/>
-    <path id="shackle" d="M8 11V7a4 4 0 0 1 8 0v4"/>
-  </svg>
+  <button id="pause" aria-label="Mettre la vidéo en pause">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path id="pause-bars" d="M8 5v14M16 5v14"/>
+      <circle id="resume-dot" cx="12" cy="12" r="8"/>
+    </svg>
+  </button>
+  <div id="lock" aria-hidden="true">
+    <svg viewBox="0 0 24 24">
+      <rect x="5" y="11" width="14" height="10" rx="2.5"/>
+      <path id="shackle" d="M8 11V7a4 4 0 0 1 8 0v4"/>
+    </svg>
+  </div>
   <button id="shutter" aria-label="Prendre une photo, ou maintenir pour filmer"><span id="core"></span></button>
 
   <section id="message" hidden>
@@ -36,7 +44,7 @@
 
   <section id="review" hidden>
     <img id="photo" alt="Photo prise" hidden>
-    <video id="clip" playsinline loop hidden></video>
+    <video id="clip" playsinline loop disableremoteplayback hidden></video>
     <button id="discard" aria-label="Supprimer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>

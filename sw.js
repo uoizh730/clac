@@ -1,5 +1,5 @@
 // Ouvre l'app tout de suite depuis le cache, et récupère la nouvelle version pour la prochaine fois.
-const CACHE = 'snoop-5';
+const CACHE = 'snoop-6';
 const FILES = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', (event) => {
