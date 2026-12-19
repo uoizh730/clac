@@ -1,5 +1,5 @@
 // Ouvre l'app tout de suite depuis le cache, et récupère la nouvelle version pour la prochaine fois.
-const CACHE = 'snoop-7';
+const CACHE = 'snoop-8';
 const FILES = ['./', 'style.css', 'faces.js', 'editor.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 const LIBRARIES = [

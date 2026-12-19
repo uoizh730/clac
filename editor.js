@@ -25,6 +25,7 @@ const GRADES = [
     tints: [tint('saturation', '#808080', 0.45), tint('soft-light', '#c87828', 0.5), tint('lighten', '#38281e')],
   },
   { name: 'Éclatant', tints: [tint('saturation', '#ff0000', 0.35), tint('soft-light', '#ffffff', 0.12)] },
+  { name: 'Date et heure', tints: [], dated: true },
 ];
 let gradeIndex = 0;
 
@@ -41,7 +42,7 @@ function paintGrade(c) {
 }
 
 function showGrade() {
-  const active = gradeIndex > 0 && capture;
+  const active = GRADES[gradeIndex].tints.length > 0 && capture;
   const media = clip.hidden ? photo : clip;
   const ready = clip.hidden ? photo.naturalWidth : clip.readyState >= 2;
   if (active && ready) {
@@ -55,11 +56,13 @@ function showGrade() {
 function chooseGrade(index) {
   const next = Math.min(GRADES.length - 1, Math.max(0, index));
   if (next === gradeIndex) return;
-  const wasOff = gradeIndex === 0;
+  const wasOff = !GRADES[gradeIndex].tints.length;
   gradeIndex = next;
   edits += 1;
-  toast(GRADES[next].name, 900);
+  if (GRADES[next].dated) $('toast').classList.remove('visible'); // il cacherait l'heure
+  else toast(GRADES[next].name, 900);
   if (wasOff) showGrade();
+  showStamp();
 }
 
 // --- Textes -----------------------------------------------------------------
@@ -76,9 +79,14 @@ const COLORS = ['#ffffff', '#000000', '#ff3b30', '#ff9500', '#ffd60a', '#34c759'
 const SHARP = 2;         // les textes sont dessinés en double pour rester nets une fois agrandis
 const TEXT_WIDTH = 900;  // largeur maxi d'une ligne, sur les 1080 de l'image
 
-let texts = [];          // { value, font, color, boxed, x, y, angle, scale, sprite }
+let texts = [];          // { value, font, color, back, x, y, angle, scale, sprite }
 let current = null;      // texte en cours d'écriture
-let style = { font: 0, color: COLORS[0], boxed: false };
+let style = { font: 0, color: COLORS[0], back: null };
+let painting = 'color';  // ce que changent les pastilles : 'color' (texte) ou 'back' (fond)
+let stamp = null;        // date et heure, déplaçable comme un texte
+
+/** Tout ce qui est posé sur l'image, du dessous vers le dessus. */
+const layers = () => (stamp && GRADES[gradeIndex].dated ? [stamp, ...texts] : texts);
 
 function wrapLines(c, value) {
   const lines = [];
@@ -112,8 +120,8 @@ function drawSprite(text) {
   text.sprite.height = Math.ceil(height * SHARP);
 
   c.scale(SHARP, SHARP);
-  if (text.boxed) {
-    c.fillStyle = text.color;
+  if (text.back) {
+    c.fillStyle = text.back;
     c.beginPath();
     c.roundRect(0, 0, width, height, 28);
     c.fill();
@@ -121,13 +129,42 @@ function drawSprite(text) {
     c.shadowColor = 'rgb(0 0 0 / .45)';
     c.shadowBlur = 14 * SHARP;
   }
-  const light = ['#ffffff', '#ffd60a', '#00c7ff'].includes(text.color);
-  c.fillStyle = text.boxed ? (light ? '#000' : '#fff') : text.color;
+  c.fillStyle = text.color;
   c.font = css;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   lines.forEach((line, index) => c.fillText(line, width / 2, 25 + (index + 0.5) * lineHeight));
   text.sprite.setAttribute('aria-label', text.value);
+}
+
+/** Date et heure de la prise, en haut au milieu tant qu'on ne les a pas bougées. */
+function showStamp() {
+  const shown = Boolean(GRADES[gradeIndex].dated && capture);
+  if (shown && !stamp) {
+    const sprite = document.createElement('canvas');
+    sprite.className = 'sprite';
+    const { takenAt } = capture;
+    const time = takenAt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const date = takenAt.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+    sprite.width = 560 * SHARP;
+    sprite.height = 220 * SHARP;
+    sprite.setAttribute('aria-label', `Le ${date} à ${time}`);
+    const c = sprite.getContext('2d');
+    c.scale(SHARP, SHARP);
+    c.shadowColor = 'rgb(0 0 0 / .5)';
+    c.shadowBlur = 14 * SHARP;
+    c.fillStyle = '#fff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.font = '700 130px -apple-system, system-ui, sans-serif';
+    c.fillText(time, 280, 80);
+    c.font = '600 50px -apple-system, system-ui, sans-serif';
+    c.fillText(date, 280, 180);
+    stamp = { x: 0.5, y: 0.1, angle: 0, scale: 1, sprite };
+    layer.prepend(sprite);
+    placeSprite(stamp);
+  }
+  if (stamp) stamp.sprite.hidden = !shown;
 }
 
 function placeSprite({ sprite, x, y, angle, scale }) {
@@ -139,7 +176,7 @@ function placeSprite({ sprite, x, y, angle, scale }) {
 
 function paintTexts(c) {
   const unit = c.canvas.width / 1080;
-  for (const { sprite, x, y, angle, scale } of texts) {
+  for (const { sprite, x, y, angle, scale } of layers()) {
     const w = sprite.width / SHARP * unit, h = sprite.height / SHARP * unit;
     c.save();
     c.translate(x * c.canvas.width, y * c.canvas.height);
@@ -152,7 +189,8 @@ function paintTexts(c) {
 
 function openWriter(text = null) {
   current = text;
-  if (text) style = { font: text.font, color: text.color, boxed: text.boxed };
+  if (text) style = { font: text.font, color: text.color, back: text.back };
+  painting = 'color';
   if (text) text.sprite.hidden = true;
   writing.value = text?.value ?? '';
   writer.hidden = false;
@@ -193,26 +231,36 @@ const fontButtons = FONTS.map(({ name, css }, index) => {
   byId('fonts').append(button);
   return button;
 });
+const noBack = document.createElement('button');
+noBack.id = 'no-back';
+noBack.setAttribute('aria-label', 'Sans fond');
+noBack.addEventListener('click', () => { style.back = null; showStyle(); });
+byId('colors').append(noBack);
 const colorButtons = COLORS.map((color) => {
   const button = document.createElement('button');
   button.style.background = color;
   button.setAttribute('aria-label', `Couleur ${color}`);
-  button.addEventListener('click', () => { style.color = color; showStyle(); });
+  button.addEventListener('click', () => { style[painting] = color; showStyle(); });
   byId('colors').append(button);
   return button;
 });
 
 function showStyle() {
   fontButtons.forEach((button, index) => button.classList.toggle('chosen', index === style.font));
-  colorButtons.forEach((button, index) => button.classList.toggle('chosen', COLORS[index] === style.color));
-  byId('boxed').classList.toggle('chosen', style.boxed);
+  colorButtons.forEach((button, index) => button.classList.toggle('chosen', COLORS[index] === style[painting]));
+  noBack.hidden = painting !== 'back';
+  noBack.classList.toggle('chosen', !style.back);
+  byId('paint-text').classList.toggle('chosen', painting === 'color');
+  byId('paint-back').classList.toggle('chosen', painting === 'back');
+  writing.style.background = style.back ?? 'none';
   writing.style.font = FONTS[style.font].css.replace(/\d+px/, '34px');
   writing.style.color = style.color;
 }
 
-byId('boxed').addEventListener('click', () => { style.boxed = !style.boxed; showStyle(); });
+byId('paint-text').addEventListener('click', () => { painting = 'color'; showStyle(); });
+byId('paint-back').addEventListener('click', () => { painting = 'back'; showStyle(); });
 // Garde le clavier ouvert quand on change de police ou de couleur.
-for (const id of ['fonts', 'colors', 'boxed']) {
+for (const id of ['fonts', 'colors', 'targets']) {
   byId(id).addEventListener('pointerdown', (event) => event.preventDefault());
 }
 byId('add-text').addEventListener('click', () => openWriter());
@@ -238,12 +286,12 @@ function pinch() {
 layer.addEventListener('pointerdown', (event) => {
   if (fingers.size >= 2) return;
   if (!fingers.size) {
-    held = texts.findLast((text) => text.sprite === event.target) ?? null;
+    held = layers().findLast(({ sprite }) => sprite === event.target) ?? null;
     swipeStart = { x: event.clientX, y: event.clientY };
     moved = false;
-  } else if (!held && texts.length) {
-    // Deux doigts à côté du texte : on prend le dernier ajouté.
-    held = texts.at(-1);
+  } else if (!held) {
+    // Deux doigts à côté : on prend le dernier texte, sinon la date.
+    held = layers().at(-1) ?? null;
   }
   fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (fingers.size === 2) moved = true;
@@ -274,7 +322,7 @@ function liftFinger(event) {
   held = null;
   if (event.type === 'pointercancel') return;
   if (text) {
-    if (!moved) openWriter(text);
+    if (!moved && text !== stamp) openWriter(text);
     return;
   }
   const dx = event.clientX - swipeStart.x, dy = event.clientY - swipeStart.y;
@@ -350,6 +398,8 @@ function resetEditor() {
   cancelRender();
   texts.forEach(({ sprite }) => sprite.remove());
   texts = [];
+  stamp?.sprite.remove();
+  stamp = null;
   rendered = null;
   current = held = null;
   fingers.clear();
@@ -357,5 +407,6 @@ function resetEditor() {
   graded.hidden = true;
   writer.hidden = true;
   writing.blur();
-  style = { font: 0, color: COLORS[0], boxed: false };
+  style = { font: 0, color: COLORS[0], back: null };
+  painting = 'color';
 }

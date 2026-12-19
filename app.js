@@ -437,6 +437,7 @@ async function takePhoto() {
 let recorder = null;
 let wakeLock = null;
 let recordingSince = 0;
+let recordedAt = null;
 let loudest = 0; // son le plus fort capté pendant la vidéo
 
 function recordingType() {
@@ -487,6 +488,7 @@ function startRecording() {
 
   state = 'recording';
   recordingSince = performance.now();
+  recordedAt = new Date();
   setRecordingLook(true);
   // Empêche la mise en veille pendant une longue vidéo verrouillée.
   navigator.wakeLock?.request('screen').then((lock) => {
@@ -524,7 +526,7 @@ function setRecordingLook(on) {
 
 // --- Aperçu ---------------------------------------------------------------
 
-let capture = null; // { file, url }
+let capture = null; // { file, url, takenAt }
 
 function showReview(blob, kind) {
   if (!blob) {
@@ -535,7 +537,7 @@ function showReview(blob, kind) {
   }
   const extension = kind === 'photo' ? 'jpg' : blob.type.includes('webm') ? 'webm' : 'mp4';
   const file = new File([blob], `snoop-${Date.now()}.${extension}`, { type: blob.type });
-  capture = { file, url: URL.createObjectURL(file) };
+  capture = { file, url: URL.createObjectURL(file), takenAt: kind === 'video' ? recordedAt : new Date() };
   state = 'reviewing';
   // Micro coupé pendant l'aperçu : sinon l'iPhone lit le son tout bas, comme en appel.
   releaseMicrophone();
@@ -650,7 +652,7 @@ function toast(text, duration = 2000) {
 
 // --- Bouton ---------------------------------------------------------------
 
-/** idle | pressed | recording | locked (doigt encore posé) | free (doigt levé) */
+/** idle | pressed | sliding (change de filtre) | recording | locked (doigt encore posé) | free (doigt levé) */
 let press = 'idle';
 let pressPointer = null;
 let pressX = 0;
@@ -686,6 +688,12 @@ function moveShutter(event) {
     press = 'recording';
     stage.classList.remove('locked');
   }
+  // Glisser depuis le rond du milieu change de filtre au lieu de prendre une photo.
+  if (press === 'pressed' && canSlideFilter() && Math.abs(right) > 20 && Math.abs(right) > Math.abs(up)) {
+    clearTimeout(holdTimer);
+    press = 'sliding';
+  }
+  if (press === 'sliding') layoutTray(right);
   if (press !== 'recording') return;
   if (right >= LOCK_DISTANCE && right > Math.abs(up) * 0.6) {
     press = 'locked';
@@ -731,6 +739,10 @@ function releaseShutter(event) {
     return;
   }
   resetShutter();
+  if (previous === 'sliding') {
+    const slid = event.clientX - pressX;
+    if (event.type === 'pointerup' && Math.abs(slid) > 30) slideFilter(slid); else layoutTray();
+  }
   if (previous === 'pressed' && event.type === 'pointerup') takePhoto();
   if (previous === 'recording' || previous === 'free') stopRecording();
 }
@@ -765,8 +777,8 @@ view.addEventListener('pointerup', (event) => {
   if (moved) {
     // Ronds visibles : un swipe sur l'écran change aussi de filtre.
     const slid = event.clientX - x;
-    if (sideways && Math.abs(slid) > 50 && state === 'idle' && tray.classList.contains('open')) {
-      chooseFilter(cameraFilter - Math.sign(slid));
+    if (sideways && Math.abs(slid) > 50 && state === 'idle' && canSlideFilter()) {
+      slideFilter(slid);
     }
     return;
   }
