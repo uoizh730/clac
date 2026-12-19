@@ -33,11 +33,13 @@ const EXTRA_FILTERS = [
     paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawShades),
   },
   {
-    id: 'music',
-    name: 'Casque audio',
-    icon: '<path d="M4 15v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="14" width="4" height="7" rx="1.6"/><rect x="17.5" y="14" width="4" height="7" rx="1.6"/>',
+    id: 'armor',
+    name: 'Casque d’armure',
+    icon: '<path d="M12 2.5c5 0 8 3.5 8 8.5 0 5-2 8-8 10.500-6-2.500-8-5.500-8-10.500 0-5 3-8.500 8-8.500z"/><path d="M5 9.500l7 3.500 7-3.500M12 16v3"/>',
     load: () => loadVision('face'),
-    paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawHeadphones),
+    enter: () => enterArmor(),
+    leave: () => leaveArmor(),
+    paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawArmor),
   },
   {
     id: 'planets',
@@ -70,7 +72,8 @@ function paintOnFaces(c, zoomed, paint, draw) {
   }
   const { width, height } = c.canvas;
   let shown = 0;
-  for (const { face: { anchor, seen }, track, slip } of tracks.values()) {
+  for (const { face, track, slip } of tracks.values()) {
+    const { anchor, seen } = face;
     if (!anchor || facesAt - seen > 450) continue;
     shown += 1;
     const motion = motionOf(track), at = carried(motion, anchor.x, anchor.y);
@@ -80,7 +83,7 @@ function paintOnFaces(c, zoomed, paint, draw) {
     const size = anchor.w * Math.hypot(motion.p, motion.q) * zoomed / 100;
     c.scale(size, size);
     c.lineJoin = c.lineCap = 'round';
-    draw(c, anchor);
+    draw(c, anchor, face);
     c.restore();
     slip.x *= 0.7;
     slip.y *= 0.7;
@@ -239,69 +242,6 @@ function drawBall(c, x, y, r, light, color, dark) {
   c.fill();
 }
 
-function drawHeadphones(c, { top, turn }) {
-  const time = performance.now() / 1000;
-  const beat = Math.max(0, Math.sin(time * Math.PI * 4)) ** 3; // deux battements par seconde
-  const cupX = (side) => side * 58 + turn * 10, cupY = 8, high = -top - 24;
-  // Ondes qui partent des écouteurs, vers l'extérieur.
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 3; i += 1) {
-      const age = (time * 1.6 + i / 3) % 1;
-      c.strokeStyle = `rgb(${side < 0 ? '60 220 255' : '255 70 200'} / ${0.85 * (1 - age)})`;
-      c.lineWidth = 3.5;
-      c.beginPath();
-      c.arc(cupX(side), cupY, 22 + age * 34, side < 0 ? Math.PI - 0.7 : -0.7, side < 0 ? Math.PI + 0.7 : 0.7);
-      c.stroke();
-    }
-  }
-  // Arceau, par-dessus les cheveux.
-  const band = (width, color) => {
-    c.strokeStyle = color;
-    c.lineWidth = width;
-    c.beginPath();
-    c.moveTo(cupX(-1), cupY - 14);
-    c.bezierCurveTo(-64 + turn * 10, high - 12, -34 + turn * 14, high - 14, turn * 14, high - 14);
-    c.bezierCurveTo(34 + turn * 14, high - 14, 64 + turn * 10, high - 12, cupX(1), cupY - 14);
-    c.stroke();
-  };
-  band(13, '#0e0f14');
-  band(9, gradient(c, -60, 0, 60, 0, '#2b2e3a', '#5b6075', '#2b2e3a'));
-  band(1.6, 'rgb(255 255 255 / .45)');
-  for (const side of [-1, 1]) {
-    const x = cupX(side), wide = 12 * Math.max(0.45, 1 - side * turn), glow = side < 0 ? '60 220 255' : '255 70 200';
-    c.fillStyle = '#0b0c10'; // coussinet
-    c.beginPath();
-    c.ellipse(x - side * 3, cupY, wide, 25, 0, 0, Math.PI * 2);
-    c.fill();
-    c.fillStyle = gradient(c, x - wide, 0, x + wide, 0, '#3a3e4e', '#70768e', '#2a2d39');
-    c.beginPath();
-    c.ellipse(x + side * 3, cupY, wide * 0.85, 22, 0, 0, Math.PI * 2);
-    c.fill();
-    c.strokeStyle = `rgb(${glow} / ${0.6 + beat * 0.4})`; // anneau lumineux
-    c.lineWidth = 2.4 + beat * 1.6;
-    c.beginPath();
-    c.ellipse(x + side * 4, cupY, wide * 0.5, 14, 0, 0, Math.PI * 2);
-    c.stroke();
-  }
-  // Notes de musique qui s'envolent.
-  for (let i = 0; i < 4; i += 1) {
-    const age = (time * 0.35 + i / 4) % 1, side = i % 2 ? 1 : -1;
-    const x = side * (80 + age * 26) + Math.sin(time * 3 + i * 2) * 6, y = -10 - age * 110;
-    c.globalAlpha = Math.min(1, age * 6, (1 - age) * 3);
-    c.strokeStyle = c.fillStyle = ['#3cdcff', '#ff46c8', '#ffe14d', '#7dff8a'][i];
-    c.lineWidth = 2.6;
-    c.beginPath();
-    c.ellipse(x, y, 6, 4.4, -0.4, 0, Math.PI * 2);
-    c.fill();
-    c.beginPath();
-    c.moveTo(x + 5, y - 1);
-    c.lineTo(x + 5, y - 24);
-    c.quadraticCurveTo(x + 8, y - 16, x + 15, y - 14);
-    c.stroke();
-  }
-  c.globalAlpha = 1;
-}
-
 const PLANETS = [
   { r: 19, at: 0, colors: ['#ffe9c4', '#e8a055', '#6e3416'], ring: '#ffdca0' },
   { r: 13, at: 1.35, colors: ['#d8f4ff', '#3d8bff', '#0d2470'] },
@@ -309,6 +249,26 @@ const PLANETS = [
   { r: 15, at: 3.7, colors: ['#f3dcff', '#a45cf0', '#3c1276'] },
   { r: 12, at: 5, colors: ['#e2ffdc', '#3fce7c', '#0c5030'] },
 ];
+
+/** Planète et son anneau, dessinés une fois : `half` vaut la moitié du côté de l'image. */
+function planetSprite(planet) {
+  if (planet.sprite) return planet;
+  const scale = 3.4, half = planet.r * (planet.ring ? 1.95 : 1.1);
+  const canvas = makeCanvas(Math.ceil(half * 2 * scale), Math.ceil(half * 2 * scale)), p = canvas.getContext('2d');
+  p.scale(scale, scale);
+  p.translate(half, half);
+  const ring = (from, to) => {
+    p.strokeStyle = planet.ring;
+    p.lineWidth = planet.r * 0.26;
+    p.beginPath();
+    p.ellipse(0, 0, planet.r * 1.75, planet.r * 0.5, -0.35, from, to);
+    p.stroke();
+  };
+  if (planet.ring) ring(Math.PI, Math.PI * 2);
+  drawBall(p, 0, 0, planet.r, ...planet.colors);
+  if (planet.ring) ring(0, Math.PI);
+  return Object.assign(planet, { sprite: canvas, half });
+}
 
 /** Planètes qui tournent autour du haut de la tête : elles passent derrière, puis devant les cheveux. */
 function drawPlanets(c, { top, turn }) {
@@ -318,41 +278,29 @@ function drawPlanets(c, { top, turn }) {
   const wide = 106, deep = 22, hidden = 46; // derrière la tête, entre -hidden et hidden, on ne voit rien
   c.lineWidth = 1.6;
   c.strokeStyle = 'rgb(255 255 255 / .5)';
-  const edge = Math.acos(hidden / wide);
+  const edgeAngle = Math.acos(hidden / wide);
   c.beginPath();
-  c.ellipse(0, 0, wide, deep, 0, -edge, Math.PI + edge);
+  c.ellipse(0, 0, wide, deep, 0, -edgeAngle, Math.PI + edgeAngle);
   c.stroke();
-  for (let i = 0; i < 14; i += 1) { // poussière d'étoiles sur le trajet
-    const angle = time * 0.9 + i * 0.449, x = Math.cos(angle) * wide, y = Math.sin(angle) * deep;
+  for (let i = 0; i < 8; i += 1) { // poussière d'étoiles sur le trajet
+    const angle = time * 0.9 + i * 0.785, x = Math.cos(angle) * wide, y = Math.sin(angle) * deep;
     if (Math.sin(angle) < 0 && Math.abs(x) < hidden) continue;
     c.globalAlpha = 0.35 + 0.6 * Math.abs(Math.sin(time * 4 + i * 1.7));
-    drawDot(c, x, y + Math.sin(i * 5) * 6, 1.5);
+    drawDot(c, x, y + Math.sin(i * 5) * 6, 1.6);
   }
   c.globalAlpha = 1;
-  const placed = PLANETS.map((planet) => {
-    const angle = time * 0.9 + planet.at;
-    return { ...planet, x: Math.cos(angle) * wide, near: Math.sin(angle) };
-  }).sort((a, b) => a.near - b.near);
-  for (const { r, colors, ring, x, near } of placed) {
-    if (near < 0 && Math.abs(x) < hidden - r) continue;
-    const size = r * (1 + near * 0.22), y = near * deep;
-    c.save();
+  const placed = PLANETS.map((planet) => ({ planet, angle: time * 0.9 + planet.at }))
+    .sort((a, b) => Math.sin(a.angle) - Math.sin(b.angle));
+  for (const { planet, angle } of placed) {
+    const { sprite, half } = planetSprite(planet), near = Math.sin(angle), x = Math.cos(angle) * wide;
+    const size = half * (1 + near * 0.22);
+    let left = x - size, right = x + size;
     if (near < 0) { // la tête en cache une partie
-      c.beginPath();
-      c.rect(x < 0 ? -200 : hidden, -60, 200 - hidden, 120);
-      c.clip();
+      if (x < 0) right = Math.min(right, -hidden); else left = Math.max(left, hidden);
+      if (right - left < 1) continue;
     }
-    const half = (from, to) => {
-      c.strokeStyle = ring;
-      c.lineWidth = size * 0.26;
-      c.beginPath();
-      c.ellipse(x, y, size * 1.75, size * 0.5, -0.35, from, to);
-      c.stroke();
-    };
-    if (ring) half(Math.PI, Math.PI * 2);
-    drawBall(c, x, y, size, ...colors);
-    if (ring) half(0, Math.PI);
-    c.restore();
+    const cut = sprite.width / (size * 2);
+    c.drawImage(sprite, (left - x + size) * cut, 0, (right - left) * cut, sprite.height, left, near * deep - size, right - left, size * 2);
   }
 }
 
@@ -360,55 +308,61 @@ function drawPlanets(c, { top, turn }) {
 
 const FIREWORK_COLORS = ['255 80 90', '255 200 60', '90 220 255', '200 110 255', '110 255 140', '255 130 210'];
 const ROCKETS = 5, ROCKET_LIFE = 2.6; // s entre le départ et la dernière étincelle
+const bursts = []; // une explosion par couleur, dessinée une seule fois puis agrandie
+
+function burstOf(color) {
+  if (bursts[color]) return bursts[color];
+  const canvas = makeCanvas(640, 640), b = canvas.getContext('2d'), random = steadyRandom(color * 977 + 31), trails = new Path2D();
+  for (let k = 0; k < 90; k += 1) {
+    const angle = k / 90 * Math.PI * 6 + random() * 0.12, far = 300 * (k % 3 ? (k % 3) * 0.28 + 0.2 : 1) * (0.9 + random() * 0.1);
+    trails.moveTo(320 + Math.cos(angle) * far * 0.74, 320 + Math.sin(angle) * far * 0.74);
+    trails.lineTo(320 + Math.cos(angle) * far, 320 + Math.sin(angle) * far);
+  }
+  b.lineCap = 'round';
+  for (const [width, ink] of [[18, `rgb(${FIREWORK_COLORS[color]} / .28)`], [9, `rgb(${FIREWORK_COLORS[color]})`], [3.4, 'rgb(255 255 255 / .9)']]) {
+    b.strokeStyle = ink;
+    b.lineWidth = width;
+    b.stroke(trails);
+  }
+  return bursts[color] = canvas;
+}
 
 function drawFireworks(c) {
   const time = performance.now() / 1000;
   c.save();
-  c.lineCap = 'round';
   for (let i = 0; i < ROCKETS; i += 1) {
-    const clock = time / ROCKET_LIFE + i / ROCKETS, turn = Math.floor(clock), age = clock - turn;
-    const random = steadyRandom(turn * 977 + i * 131 + 11);
+    const clock = time / ROCKET_LIFE + i / ROCKETS, shot = Math.floor(clock), age = clock - shot;
+    const random = steadyRandom(shot * 977 + i * 131 + 11);
     for (let k = 0; k < 3; k += 1) random(); // les premiers nombres se ressemblent d'un tir à l'autre
-    const x = 140 + random() * 800, y = 210 + random() * 430, size = 270 + random() * 170;
-    const color = FIREWORK_COLORS[Math.floor(random() * FIREWORK_COLORS.length)];
-    if (age < 0.25) { // la fusée monte
+    const x = 140 + random() * 800, y = 210 + random() * 430, size = 290 + random() * 170;
+    const color = Math.floor(random() * FIREWORK_COLORS.length);
+    if (age < 0.25) { // la fusée monte, avec sa traînée
       const up = age / 0.25, from = 1100 + (y - 1100) * (1 - (1 - up) ** 2);
-      const line = c.createLinearGradient(0, from, 0, from + 110);
-      line.addColorStop(0, '#fff');
-      line.addColorStop(1, `rgb(${color} / 0)`);
-      c.globalAlpha = Math.min(1, up * 4);
-      c.strokeStyle = line;
-      c.lineWidth = 7;
-      c.beginPath();
-      c.moveTo(x, from);
-      c.lineTo(x, from + 110);
-      c.stroke();
+      for (let k = 0; k < 6; k += 1) {
+        c.globalAlpha = Math.min(1, up * 4) * (1 - k / 6);
+        drawDot(c, x, from + k * 17, 6 - k * 0.7);
+      }
       continue;
     }
-    const open = (age - 0.25) / 0.75, spread = 1 - (1 - open) ** 3, tail = Math.max(0, spread - 0.2 * (1 - open) - 0.05);
-    const trails = new Path2D();
-    for (let k = 0; k < 90; k += 1) {
-      const angle = k / 90 * Math.PI * 2 * 3 + random(), far = size * (k % 3 ? (k % 3) * 0.28 + 0.2 : 1);
-      const dx = Math.cos(angle) * far, dy = Math.sin(angle) * far, drop = 130 * open * open;
-      trails.moveTo(x + dx * tail, y + dy * tail + drop * 0.85);
-      trails.lineTo(x + dx * spread, y + dy * spread + drop);
-    }
-    const left = (1 - open) ** 0.7;
-    for (const [width, ink, alpha] of [[26, `rgb(${color})`, 0.28], [12, `rgb(${color})`, 1], [4.5, '#fff', 0.9]]) {
-      c.globalAlpha = alpha * left;
-      c.strokeStyle = ink;
-      c.lineWidth = width * (0.5 + left * 0.5);
-      c.stroke(trails);
-    }
+    const open = (age - 0.25) / 0.75, spread = size * (0.06 + 0.94 * (1 - (1 - open) ** 3));
+    c.globalAlpha = (1 - open) ** 0.7;
+    c.drawImage(burstOf(color), x - spread, y - spread + 130 * open * open, spread * 2, spread * 2);
     if (open < 0.12) { // éclair du départ
       c.globalAlpha = 1 - open / 0.12;
-      c.fillStyle = '#fff';
       drawDot(c, x, y, 60 * (0.5 + open * 4));
     }
   }
   c.restore();
 }
 
+/** Dessine d'avance les images des filtres, une à la fois, sans jamais gêner la caméra. */
+async function prepareSprites() {
+  const jobs = [...FIREWORK_COLORS.map((_, i) => () => burstOf(i)), ...PLANETS.map((planet) => () => planetSprite(planet)), ...ARMORS.map((choice) => () => piecesOf(choice))];
+  for (const job of jobs) {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    job();
+  }
+}
 /** Suite de nombres toujours identique : le dessin ne change pas d'une image à l'autre. */
 function steadyRandom(seed) {
   let value = seed;

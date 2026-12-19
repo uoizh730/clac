@@ -5,18 +5,21 @@
 
 const TINY_W = 72, TINY_H = 128, TINY = 1080 / TINY_W;
 const STAY = { x: 0, y: 0, a: 0, b: 0 }; // déplacement, agrandissement, rotation
-let tinyCtx = null;
+let tinyCtx = null, smallCtx = null;
 let seenFrames = []; // { time, facing, levels } : les dernières images, la plus récente à la fin
 let seeCost = 0;     // ms pour lire une petite image
-let seeTurn = 0;
+let seeNext = 0;     // pas de nouvelle lecture avant : lire ne doit jamais prendre plus d'un quart du temps
 
 /** Garde une copie minuscule de l'image affichée. Renvoie null si le téléphone est lent et qu'on saute cette image. */
 function seeFrame(paint) {
   const now = performance.now();
-  if (seeCost > 8 && seeTurn++ % 2) return null;
+  if (seeCost > 6 && now < seeNext) return null;
   tinyCtx ??= makeCanvas(TINY_W, TINY_H).getContext('2d', { alpha: false, willReadFrequently: true });
   tinyCtx.imageSmoothingQuality = 'medium';
-  paint(tinyCtx, TINY_W, TINY_H, 1);
+  // En deux temps : la puce graphique réduit l'image, on ne relit que la petite. Relire la caméra en grand fait saccader.
+  smallCtx ??= makeCanvas(TINY_W * 4, TINY_H * 4).getContext('2d', { alpha: false });
+  paint(smallCtx, TINY_W * 4, TINY_H * 4, 1);
+  tinyCtx.drawImage(smallCtx.canvas, 0, 0, TINY_W, TINY_H);
   const { data } = tinyCtx.getImageData(0, 0, TINY_W, TINY_H);
   const full = new Float32Array(TINY_W * TINY_H), half = new Float32Array(TINY_W * TINY_H / 4);
   for (let i = 0; i < full.length; i += 1) full[i] = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11;
@@ -30,7 +33,9 @@ function seeFrame(paint) {
   if (seenFrames.at(-1)?.facing !== facing || now - seenFrames.at(-1).time > 500) seenFrames = [];
   seenFrames.push(frame);
   if (seenFrames.length > 40) seenFrames.shift();
-  seeCost += (performance.now() - now - seeCost) * 0.1;
+  const spent = performance.now() - now;
+  seeCost += (spent - seeCost) * (spent > seeCost ? 0.5 : 0.1);
+  seeNext = now + seeCost * 4;
   return frame;
 }
 
@@ -158,10 +163,10 @@ function catchUp(track) {
 
 /** Transformation du moment, en pixels de 1080 x 1920 sans zoom : x' = p x - q y + e, y' = q x + p y + f. */
 function motionOf(track) {
-  const wait = Math.min(60, Math.max(0, performance.now() - track.time - 12)), { move, speed } = track;
+  const wait = Math.min(140, Math.max(0, performance.now() - track.time - 12)), { move, speed } = track;
   const p = 1 + move.a, q = move.b, cx = (track.cx + 0.5) * TINY, cy = (track.cy + 0.5) * TINY;
   // L'image du moment a été lue : `wait` ne sert que si on a sauté une image.
-  const skip = seenFrames.at(-1)?.time === track.time && seeCost <= 8 ? 0 : wait;
+  const skip = seenFrames.at(-1)?.time === track.time && performance.now() - track.time < 25 ? 0 : wait;
   return {
     p, q,
     e: cx + (move.x + speed.x * skip) * TINY - p * cx + q * cy,

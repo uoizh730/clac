@@ -94,7 +94,9 @@ function faceAnchor(points) {
   const x = (left.x + right.x) / 2, y = (left.y + right.y) / 2;
   const w = Math.max(gap(points[234], points[454]), gap(brow, chin) * 0.78);
   const a = gap(points[234], points[168]), b = gap(points[454], points[168]);
-  return { x, y, w, angle: Math.atan2(chin.x - brow.x, chin.y - brow.y) * -1, top: gap({ x, y }, brow) / w * 100, turn: (a - b) / (a + b) };
+  // `chin` : des yeux au menton, en % de la largeur. `mouth` : ouverture de la bouche, en part de la hauteur du visage.
+  const more = { chin: gap({ x, y }, chin) / w * 100, mouth: gap(points[13], points[14]) / (gap(brow, chin) || 1) };
+  return { ...more, x, y, w, angle: Math.atan2(chin.x - brow.x, chin.y - brow.y) * -1, top: gap({ x, y }, brow) / w * 100, turn: (a - b) / (a + b) };
 }
 
 /** Contours précis des visages : de la racine des cheveux au menton et d'une oreille à l'autre. */
@@ -157,7 +159,8 @@ function moveAnchor(known, found) {
     return { ...before, x: before.x + found.x + found.w / 2 - known.x - known.w / 2, y: before.y + found.y + found.h / 2 - known.y - known.h / 2 };
   }
   const part = Math.min(1, 0.3 + Math.hypot(after.x - before.x, after.y - before.y) / before.w * 12);
-  return Object.fromEntries(Object.entries(after).map(([key, value]) => [key, before[key] + (value - before[key]) * part]));
+  const smooth = Object.fromEntries(Object.entries(after).map(([key, value]) => [key, before[key] + (value - before[key]) * part]));
+  return { ...smooth, mouth: after.mouth }; // la bouche répond tout de suite
 }
 
 function moveFace(known, found, now) {

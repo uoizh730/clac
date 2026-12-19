@@ -314,6 +314,14 @@ body:has(.screen-light) { background: #fff; }
 #air-colors button.chosen { border: 4px solid #fff; }
 #air-start { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); white-space: nowrap; }
 
+/* Couleurs du casque d'armure */
+#armors { display: none; position: absolute; left: 50%; bottom: 140px; gap: 14px; padding: 8px 12px; border-radius: 999px; background: rgb(0 0 0 / .4); transform: translateX(-50%); }
+.armored #armors { display: flex; }
+.armored #zoom { bottom: 206px; }
+#armors button { position: relative; width: 34px; height: 34px; padding: 0; border: 2px solid rgb(255 255 255 / .55); border-radius: 50%; transition: transform .15s; }
+#armors button::before { content: ""; position: absolute; inset: -9px; }
+#armors button.chosen { border: 3px solid #fff; transform: scale(1.18); }
+
 #drawing { touch-action: none; }
 #pens { display: none; }
 .drawing #pens { display: block; }

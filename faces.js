@@ -17,7 +17,30 @@ let cameraFilter = 0;
 
 // --- Recherche dans l'image -------------------------------------------------
 
-const SEARCH_EVERY = 60; // ms au moins entre deux recherches
+// --- La caméra d'abord ------------------------------------------------------
+// Si les images s'espacent quand un filtre est mis, le téléphone est trop chargé (chaud, batterie faible) :
+// on cherche les visages moins souvent. Le suivi garde le filtre en place entre deux recherches.
+const SEARCH_RESTS = [60, 160, 350, 700]; // ms au moins entre deux recherches
+const pace = { level: 0, gap: 33, usual: 34, last: 0, changed: 0 };
+
+function watchPace(filtered) {
+  const now = performance.now(), gap = now - pace.last;
+  pace.last = now;
+  if (gap > 1200) return; // l'appli revient de l'arrière-plan
+  pace.gap += (gap - pace.gap) * 0.15;
+  if (!filtered) { // sans filtre : le rythme normal de la caméra (plus lent dans le noir)
+    pace.usual += (Math.min(70, gap) - pace.usual) * 0.05;
+    return;
+  }
+  const limit = Math.max(42, pace.usual * 1.3);
+  if (pace.gap > limit && now - pace.changed > 500) setPace(pace.level + (pace.gap > limit * 2 ? 2 : 1));
+  else if (pace.gap < limit * 0.9 && now - pace.changed > 6000) setPace(pace.level - 1);
+}
+
+function setPace(level) {
+  pace.level = Math.max(0, Math.min(SEARCH_RESTS.length - 1, level));
+  pace.changed = performance.now();
+}
 const FACE_HOLD = 1200; // ms : un visage perdu de vue un instant reste caché
 let faces = [];         // { id, points, anchor, x, y, w, h, seen } en pixels de l'image sans zoom
 let tracks = new Map(); // id -> { face, track, slip } : où en est chaque visage sur l'image du moment
@@ -36,6 +59,7 @@ let seekerWaits = {};    // chargements demandés au Worker
 const visionLoads = {};  // 'face' -> promesse
 const visionReady = {};
 let asked = null;        // { kind, answer, frames } : une seule recherche à la fois
+let askCost = 0;         // ms pour préparer et envoyer une image à fouiller
 let restUntil = 0;       // pause entre deux recherches : le téléphone ne chauffe pas et la vidéo reste fluide
 
 function openSeeker() {
@@ -58,7 +82,7 @@ function openSeeker() {
     const question = asked;
     asked = null;
     const spent = performance.now() - now;
-    restUntil = now + Math.max(SEARCH_EVERY, spent * 1.25);
+    restUntil = now + Math.max(SEARCH_RESTS[pace.level], spent * (1.25 + pace.level), askCost * 10);
     if (!error) question?.answer(found, now);
   };
 }
@@ -134,6 +158,7 @@ const probe = makeSender(720, 1280);
 const FACES_FRESH = 2000; // ms : au-delà, on ne sait plus où sont les visages
 
 function askFaces(frame, paint) {
+  const began = performance.now();
   paint(probe.c, 720, 1280, 1);
   const hints = [...tracks.values()].map(({ face, track }) => {
     const motion = motionOf(track), size = Math.hypot(motion.p, motion.q);
@@ -167,6 +192,7 @@ function askFaces(frame, paint) {
     }
     tracks = next;
   }, hints);
+  if (seeker) askCost += (performance.now() - began - askCost) * 0.4;
 }
 
 /** Suit les visages sur l'image du moment, et relance la recherche quand elle est libre. */
@@ -254,6 +280,7 @@ function paintNoFace(c, zoomed, paint) {
 /** Appelé sur chaque image, avant qu'elle soit affichée ou enregistrée. */
 function paintCameraFilter(c, zoomed, paint) {
   try {
+    watchPace(cameraFilter > 0 || choosing());
     CAMERA_FILTERS[cameraFilter].paint?.(c, zoomed, paint);
     keepWarm(paint);
   } catch (error) {
@@ -287,7 +314,7 @@ function layoutTray(dragged = 0) {
 
 // Charge la recherche des visages d'avance : les filtres sont prêts quand on en choisit un.
 document.getElementById('source').addEventListener('playing', () => {
-  setTimeout(() => loadVision('face').catch(() => {}), 1500);
+  setTimeout(() => loadVision('face').catch(() => {}).then(prepareSprites), 1500);
 }, { once: true });
 function toggleTray() {
   trayUsedAt = performance.now();
