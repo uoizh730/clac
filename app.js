@@ -43,10 +43,16 @@ async function openCamera(mode) {
     const video = videoConstraints(mode);
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video, audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ video, audio: microphoneConstraints() });
     } catch {
       // Micro refusé : on filme quand même, et startRecording prévient qu'il n'y a pas de son.
       stream = await navigator.mediaDevices.getUserMedia({ video });
+    }
+
+    if (document.hidden) {
+      // App quittée pendant l'ouverture : on ne garde rien d'allumé.
+      stream.getTracks().forEach((track) => track.stop());
+      return;
     }
 
     const newAudio = stream.getAudioTracks()[0];
@@ -67,6 +73,31 @@ async function openCamera(mode) {
 
 // Le micro passe par une sortie audio fixe. La vidéo enregistre cette sortie : on peut donc
 // changer de micro en filmant sans couper ni décaler le son.
+// Son brut, comme Dictaphone : aucun filtre de l'iPhone sur le bruit, l'écho ou le volume.
+const RAW_MICROPHONE = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+let rawMicrophoneWorks = true;
+const microphoneConstraints = () => (rawMicrophoneWorks ? RAW_MICROPHONE : true);
+
+/** Un vrai micro capte toujours un peu de bruit. Si le son brut reste à zéro pile, c'est que
+ *  l'iPhone ne le fournit pas : on repasse au micro filtré plutôt que de filmer en muet. */
+async function checkRawMicrophone(track) {
+  if (!rawMicrophoneWorks) return;
+  let silentChecks = 0;
+  while (silentChecks < 15) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (audioTrack !== track || track.readyState !== 'live') return;
+    if (document.hidden || audio.context.state !== 'running') continue;
+    if (microphoneLevel() > 0) return;
+    silentChecks += 1;
+  }
+  rawMicrophoneWorks = false;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const filtered = stream.getAudioTracks()[0];
+    if (document.hidden) filtered.stop(); else connectMicrophone(filtered);
+  } catch {}
+}
+
 let audio = null; // { context, output, meter, samples, input }
 
 function connectMicrophone(track) {
@@ -83,11 +114,12 @@ function connectMicrophone(track) {
   audio.input = audio.context.createMediaStreamSource(new MediaStream([track]));
   audio.input.connect(audio.meter);
   wakeAudio();
+  checkRawMicrophone(track);
 }
 
 /** L'iPhone met l'audio en pause au lancement ou après un appel : chaque toucher le relance. */
 function wakeAudio() {
-  if (audio && audio.context.state !== 'running') audio.context.resume().catch(() => {});
+  if (audioTrack && audio.context.state !== 'running') audio.context.resume().catch(() => {});
 }
 
 function microphoneLevel() {
@@ -161,8 +193,22 @@ async function switchCamera() {
   }
 }
 
+/** Coupe caméra et micro quand on quitte l'app : l'iPhone n'affiche plus qu'ils sont utilisés. */
+function releaseDevices() {
+  videoTrack?.stop();
+  videoTrack = null;
+  source.srcObject = null;
+  audioTrack?.stop();
+  audioTrack = null;
+  audio?.input?.disconnect();
+  if (audio) audio.input = null;
+  audio?.context.suspend().catch(() => {});
+}
+
 function reopenIfNeeded() {
   if (document.hidden || opening || state === 'starting') return;
+  // Pendant l'aperçu la caméra peut rester éteinte : closeReview la rallume.
+  if (state === 'finishing' || state === 'reviewing') return;
   if (videoTrack?.readyState !== 'live') start();
   else playSource();
 }
@@ -340,8 +386,10 @@ function stopRecording() {
   state = 'finishing';
   setRecordingLook(false);
   // Arrêté trop tôt, l'enregistreur n'a encore rien écrit : on lui laisse une demi-seconde.
-  const wait = Math.max(0, MIN_RECORDING - (performance.now() - recordingSince));
-  setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); }, wait);
+  // Sauf si on quitte l'app : là, tout doit s'arrêter immédiatement.
+  const wait = document.hidden ? 0 : Math.max(0, MIN_RECORDING - (performance.now() - recordingSince));
+  const stop = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+  if (wait) setTimeout(stop, wait); else stop();
 }
 
 function setRecordingLook(on) {
@@ -358,10 +406,11 @@ function showReview(blob, kind) {
   if (!blob) {
     state = 'idle';
     toast('Capture ratée, réessaie');
+    reopenIfNeeded();
     return;
   }
   const extension = kind === 'photo' ? 'jpg' : blob.type.includes('webm') ? 'webm' : 'mp4';
-  const file = new File([blob], `clac-${Date.now()}.${extension}`, { type: blob.type });
+  const file = new File([blob], `snoop-${Date.now()}.${extension}`, { type: blob.type });
   capture = { file, url: URL.createObjectURL(file) };
   state = 'reviewing';
 
@@ -553,8 +602,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (press === 'pressed') resetShutter();
     stopRecording();
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    releaseDevices();
   } else {
-    wakeAudio();
+    if (audioTrack) wakeAudio();
     reopenIfNeeded();
     if (state === 'reviewing' && !clip.hidden) clip.play().catch(() => {});
   }

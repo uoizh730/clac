@@ -1,5 +1,5 @@
 // Ouvre l'app tout de suite depuis le cache, et récupère la nouvelle version pour la prochaine fois.
-const CACHE = 'clac-3';
+const CACHE = 'snoop-4';
 const FILES = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -8,10 +8,11 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => event.waitUntil((async () => {
-  // Les premières versions avaient l'écran noir, puis des vidéos muettes : on les recharge tout de suite.
-  const deleted = await Promise.all(['clac', 'clac-2'].map((name) => caches.delete(name)));
+  // Remplace tout de suite une ancienne version encore ouverte.
+  const old = (await caches.keys()).filter((name) => /^(clac|snoop)/.test(name) && name !== CACHE);
+  await Promise.all(old.map((name) => caches.delete(name)));
   await self.clients.claim();
-  if (!deleted.includes(true)) return;
+  if (!old.length) return;
   for (const client of await self.clients.matchAll({ type: 'window' })) {
     client.navigate(client.url).catch(() => {});
   }
