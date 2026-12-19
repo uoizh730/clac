@@ -1,6 +1,6 @@
 // Ouvre l'app tout de suite depuis le cache. Une nouvelle version est téléchargée d'un bloc, pour la
 // prochaine ouverture : jamais de mélange entre deux versions, ni de rechargement pendant qu'on filme.
-const CACHE = 'snoop-14';
+const CACHE = 'snoop-15';
 const FILES = ['./', 'style.css', 'vision.js', 'tracker.js', 'follow.js', 'silhouette.js', 'air.js', 'filters.js', 'faces.js', 'editor.js', 'drawing.js', 'voices.js', 'voice-worker.js', 'voiceover.js', 'timeline.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 const LIBRARIES = [

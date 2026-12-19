@@ -238,7 +238,9 @@ function askPerson(frame, paint, zoomed) {
     person: makeCanvas(1080, 1920).getContext('2d'),
     at: -Infinity,
   };
-  paint(cutout.small.c, 256, 256, zoomed);
+  // `paint` recadre au format demandé : on demande l'image entière, resserrée ensuite dans le carré.
+  cutout.small.c.setTransform(256 / 1080, 0, 0, 256 / 1920, 0, 0);
+  paint(cutout.small.c, 1080, 1920, zoomed);
   ask('person', cutout.small, frame.time, frame.time - cutout.at > 700, (pixels, at) => {
     if (frame.facing !== facing) return;
     cutout.mask.putImageData(new ImageData(pixels, 256, 256), 0, 0);
