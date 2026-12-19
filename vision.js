@@ -23,8 +23,8 @@ let probe = { width: 720, height: 1280 }; // image en cours
 let square = null, squareCtx = null;      // morceau agrandi ou réduit
 let faces = [];
 let faceScan = 0;
-let faceTurn = 0;
-let faceCost = 0; // ms par recherche, en moyenne
+let faceId = 0;
+let scannedAt = -Infinity;
 let library = null;
 
 const openLibrary = () => {
@@ -199,13 +199,12 @@ function scanNext(now, onlyBig) {
     }
     // Nouveau : on vérifie tout de suite de plus près, pour ne pas prendre un objet pour un visage.
     const confirmed = lookCloser(found, 0.7);
-    if (confirmed) faces.push({ ...confirmed, vx: 0, vy: 0, seen: now });
+    if (confirmed) faces.push({ ...confirmed, id: faceId += 1, vx: 0, vy: 0, seen: now });
   }
 }
 
 /** Visages dans l'image prise à `now`. `fresh` : le filtre vient d'être choisi, on cherche partout. */
-function findFaces(image, now, fresh) {
-  const began = performance.now();
+function findFaces(image, now, fresh, hints = []) {
   probe = image;
   if (fresh) {
     faces = [];
@@ -214,23 +213,20 @@ function findFaces(image, now, fresh) {
   faces = faces.filter((face) => now - face.seen < FACE_HOLD);
 
   // Chaque visage connu est retrouvé dans cette image-ci, celle qui sera montrée : le flou tombe juste.
-  let searches = 0, lost = false;
+  let lost = false;
   for (const face of faces) {
     const ahead = Math.min(250, now - face.seen);
-    const expected = { ...face, x: face.x + face.vx * ahead, y: face.y + face.vy * ahead };
+    const expected = { ...face, x: face.x + face.vx * ahead, y: face.y + face.vy * ahead, ...hints.find(({ id }) => id === face.id) };
     const found = lookCloser(expected, 0.35) ?? lookCloser(face, 0.35);
     if (found) moveFace(face, found, now);
     else if (now - face.seen < 500) lost = true;
-    searches += 1;
   }
-  // Puis on cherche de nouveaux visages, moins souvent sur un téléphone lent.
-  const slow = faceCost > 14;
-  const everywhere = fresh || lost; // visage qui vient d'échapper : on le cherche partout avant de montrer l'image
-  const scans = everywhere ? 3 : !faces.length ? 2 : slow ? Number(faceTurn++ % 3 === 0) : 1;
-  for (let i = 0; i < scans; i += 1) scanNext(now, everywhere);
-  searches += scans;
-  faceCost += ((performance.now() - began) / Math.max(1, searches) - faceCost) * 0.1;
-  return faces;
+  // Puis on cherche de nouveaux visages, quelques fois par seconde : le reste du temps, les suivre suffit.
+  const everywhere = fresh || lost; // visage qui vient d'échapper : on le cherche partout
+  if (everywhere || !faces.length || now - scannedAt > 220) {
+    scannedAt = now;
+    for (let i = 0; i < (faces.length && !everywhere ? 3 : 4); i += 1) scanNext(now, everywhere);
+  }  return faces;
 }
 
 const person = new Float32Array(256 * 256);
@@ -238,7 +234,7 @@ const person = new Float32Array(256 * 256);
 /** Transparence de chaque point : 255 sur la personne, 0 sur le décor. */
 function findPerson(image, now, fresh) {
   const result = models.person.segment(image), found = result.confidenceMasks[0].getAsFloat32Array();
-  const pixels = new Uint8ClampedArray(256 * 256 * 4), keep = fresh ? 1 : 0.65;
+  const pixels = new Uint8ClampedArray(256 * 256 * 4), keep = fresh ? 1 : 0.8;
   for (let i = 0; i < person.length; i += 1) {
     // Un peu de mémoire d'une image à l'autre : les bords ne tremblent pas.
     person[i] += (found[i] - person[i]) * keep;
@@ -255,14 +251,18 @@ if (typeof document !== 'undefined') {
   self.Vision = { load, look };
   return;
 }
-self.onmessage = async ({ data: { kind, image, now, fresh } }) => {
+self.onmessage = async ({ data: { kind, image, now, fresh, hints } }) => {
   try {
     if (!image) {
       await load(kind);
+      // Le premier calcul est toujours lent : on le fait à vide, avant le premier vrai.
+      const blank = new OffscreenCanvas(kind === 'person' ? 256 : 720, kind === 'person' ? 256 : 1280);
+      blank.getContext('2d').fillRect(0, 0, 1, 1);
+      look(kind, blank, 0, true);
       self.postMessage({ kind, loaded: true });
       return;
     }
-    const found = look(kind, image, now, fresh);
+    const found = look(kind, image, now, fresh, hints);
     image.close();
     self.postMessage({ kind, found, now }, kind === 'person' ? [found.buffer] : []);
   } catch (error) {

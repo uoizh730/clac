@@ -206,6 +206,7 @@ body:has(.screen-light) { background: #fff; }
   border-radius: 50%;
   background: rgb(0 0 0 / .5);
   transform: translateX(var(--x));
+  will-change: transform;
   opacity: 0;
   transition: transform .2s, opacity .2s;
 }

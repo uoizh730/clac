@@ -143,6 +143,7 @@ let walk = { at: [0, 0, 0], speed: [0, 0, 0], time: 0, fix: NO_TURN, shift: [0, 
 let guide = null;       // Worker, ou false s'il ne marche pas : le dessin suit alors seulement les rotations
 let guideAsked = 0;     // images sans réponse
 let guideSince = 0;
+let guideAt = 0;        // dernière image envoyée
 const SHRINK = [[720, 1280], [360, 640], [180, 320]];
 const shrunk = [];
 
@@ -226,7 +227,8 @@ function watchRoom(paint, now) {
     return;
   }
   const lens = lenses.environment, gyro = turnAt(now - lens.lag);
-  if (!gyro) return;
+  if (!gyro || now - guideAt < 45) return; // entre deux, le dessin continue sur sa lancée
+  guideAt = now;
   guideAsked = 1;
   // Réduite par moitiés : chaque pixel est une vraie moyenne, sans scintillement.
   SHRINK.forEach(([w, h], i) => {

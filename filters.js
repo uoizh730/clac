@@ -37,21 +37,21 @@ const EXTRA_FILTERS = [
     name: 'Plage',
     icon: '<circle cx="12" cy="9" r="4"/><path d="M2 16q2.5 -2 5 0t5 0 5 0 5 0M2 20q2.5 -2 5 0t5 0 5 0 5 0"/>',
     load: () => loadVision('person'),
-    paint: (c) => paintElsewhere(c, drawBeach),
+    paint: (c, zoomed, paint) => paintElsewhere(c, zoomed, paint, drawBeach),
   },
   {
     id: 'space',
     name: 'Espace',
     icon: '<circle cx="12" cy="12" r="5"/><path d="M7.5  14.5 C2 18 2 20 5 19s13-7 15-11-1-3-4 0"/>',
     load: () => loadVision('person'),
-    paint: (c) => paintElsewhere(c, drawSpace),
+    paint: (c, zoomed, paint) => paintElsewhere(c, zoomed, paint, drawSpace),
   },
   {
     id: 'city',
     name: 'Ville la nuit',
     icon: '<path d="M3 21V10h5v11M8 21V4h7v17M15 21v-9h6v9M11 8h1M11 12h1M11 16h1"/>',
     load: () => loadVision('person'),
-    paint: (c) => paintElsewhere(c, drawCity),
+    paint: (c, zoomed, paint) => paintElsewhere(c, zoomed, paint, drawCity),
   },
   {
     id: 'snow',
@@ -64,34 +64,30 @@ const EXTRA_FILTERS = [
 // --- Objets posés sur la tête -----------------------------------------------
 
 /** Dessine dans un repère où la tête fait 100 de large et où 0,0 est entre les deux yeux. */
-function paintOnFaces(c, liveZoom, paint, draw) {
-  const zoomed = findFaces(c, liveZoom, paint);
-  if (!visionReady.face) {
-    showFilterStatus('Chargement du filtre…');
+function paintOnFaces(c, zoomed, paint, draw) {
+  if (!followFaces(paint)) {
+    showFilterStatus(visionReady.face ? '' : 'Chargement du filtre…');
     return;
   }
-  if (!zoomed) return; // première réponse dans un instant
-  const { width, height } = c.canvas, now = facesAt;
+  const { width, height } = c.canvas;
   let shown = 0;
-  for (const { anchor, seen, vx, vy } of faces) {
-    const age = now - seen;
-    if (!anchor || age > 450) continue;
+  for (const { face: { anchor, seen }, track, slip } of tracks.values()) {
+    if (!anchor || facesAt - seen > 450) continue;
     shown += 1;
-    const lead = Math.min(100, age);
+    const motion = motionOf(track), at = carried(motion, anchor.x, anchor.y);
     c.save();
-    c.translate(
-      width / 2 + (anchor.x + vx * lead - width / 2) * zoomed,
-      height / 2 + (anchor.y + vy * lead - height / 2) * zoomed,
-    );
-    c.rotate(anchor.angle);
-    c.scale(anchor.w * zoomed / 100, anchor.w * zoomed / 100);
+    c.translate(width / 2 + (at.x + slip.x - width / 2) * zoomed, height / 2 + (at.y + slip.y - height / 2) * zoomed);
+    c.rotate(anchor.angle + Math.atan2(motion.q, motion.p));
+    const size = anchor.w * Math.hypot(motion.p, motion.q) * zoomed / 100;
+    c.scale(size, size);
     c.lineJoin = c.lineCap = 'round';
     draw(c, anchor);
     c.restore();
+    slip.x *= 0.7;
+    slip.y *= 0.7;
   }
   showFilterStatus(shown ? '' : 'Aucun visage détecté');
 }
-
 function gradient(c, x0, y0, x1, y1, ...colors) {
   const fill = c.createLinearGradient(x0, y0, x1, y1);
   colors.forEach((color, i) => fill.addColorStop(i / (colors.length - 1), color));
@@ -233,47 +229,61 @@ function drawShades(c, { turn }) {
 
 // --- Autre décor, comme un fond vert ----------------------------------------
 
-let cutout = null; // { small, mask, sent, person, at } : `sent` est l'image envoyée, `person` la personne découpée dedans
+let cutout = null; // { small, mask, person, at, zoomed, track } : `mask` est la silhouette trouvée dans l'image prise à `at`
 
-/** La personne est découpée dans l'image même qui a servi à la trouver : le contour tombe toujours juste. */
-function cutPerson(pixels, now) {
-  const { mask, sent, person } = cutout;
-  mask.putImageData(new ImageData(pixels, 256, 256), 0, 0);
-  person.globalCompositeOperation = 'copy';
-  person.imageSmoothingQuality = 'high';
-  person.drawImage(mask.canvas, 0, 0, person.canvas.width, person.canvas.height);
-  person.globalCompositeOperation = 'source-in';
-  person.drawImage(sent.canvas, 0, 0);
-  cutout.at = now;
+function askPerson(frame, paint, zoomed) {
+  cutout ??= {
+    small: makeSender(256, 256),
+    mask: makeCanvas(256, 256).getContext('2d'),
+    person: makeCanvas(1080, 1920).getContext('2d'),
+    at: -Infinity,
+  };
+  paint(cutout.small.c, 256, 256, zoomed);
+  ask('person', cutout.small, frame.time, frame.time - cutout.at > 700, (pixels, at) => {
+    if (frame.facing !== facing) return;
+    cutout.mask.putImageData(new ImageData(pixels, 256, 256), 0, 0);
+    const inside = (x, y) => {
+      const mx = Math.floor((540 + (x - 540) * zoomed) / 1080 * 256), my = Math.floor((960 + (y - 960) * zoomed) / 1920 * 256);
+      return mx >= 0 && my >= 0 && mx < 256 && my < 256 && pixels[(my * 256 + mx) * 4 + 3] > 200;
+    };
+    Object.assign(cutout, { at, zoomed, facing: frame.facing, track: catchUp(makeTrack(frame, 0, 0, 1080, 1920, inside)) });
+  });
 }
 
-function paintElsewhere(c, drawScene) {
-  const { width, height } = c.canvas, now = performance.now();
+function paintElsewhere(c, zoomed, paint, drawScene) {
   if (!visionReady.person) {
     showFilterStatus('Chargement du filtre…');
     return;
   }
-  cutout ??= {
-    small: makeSender(256, 256),
-    mask: makeCanvas(256, 256).getContext('2d'),
-    sent: makeCanvas(width, height).getContext('2d', { alpha: false }),
-    person: makeCanvas(width, height).getContext('2d'),
-    at: -Infinity,
-  };
-  const old = now - cutout.at > 1000;
-  if (canAsk()) {
-    cutout.sent.drawImage(c.canvas, 0, 0);
-    cutout.small.c.drawImage(c.canvas, 0, 0, 256, 256);
-    ask('person', cutout.small, now, old, cutPerson);
-  }
-  if (now - cutout.at > 1000) return; // première réponse dans un instant
-  c.save();
-  drawScene(c, now / 1000);
-  c.restore();
-  c.drawImage(cutout.person.canvas, 0, 0);
   showFilterStatus('');
-}
-/** Suite de nombres toujours identique : le décor ne change pas d'une image à l'autre. */
+  const frame = seeFrame(paint);
+  if (frame) {
+    if (cutout?.track) advance(cutout.track, frame);
+    if (canAsk() && !otherFirst('face', facesAt)) askPerson(frame, paint, zoomed);
+  }
+  if (!cutout?.track || cutout.facing !== facing || performance.now() - cutout.at > 2000) return;
+  const { width, height } = c.canvas, { mask: { canvas: mask }, person, track, zoomed: before } = cutout;
+  // La silhouette suit la personne jusqu'à l'image du moment, puis découpe cette image-là.
+  const { p, q, e, f } = motionOf(track), k = zoomed / before;
+  const cx = width / 2, cy = height / 2;
+  const x = cx - cx / before, y = cy - cy / before; // coin de l'image fouillée, sans zoom
+  person.setTransform(1, 0, 0, 1, 0, 0);
+  person.globalCompositeOperation = 'source-over';
+  person.clearRect(0, 0, width, height);
+  person.setTransform(p * k, q * k, -q * k, p * k, cx + (p * x - q * y + e - cx) * zoomed, cy + (q * x + p * y + f - cy) * zoomed);
+  person.drawImage(mask, 0, 0, width, height);
+  // Le corps continue hors de l'image : sans ça, un liseré de décor apparaîtrait au bord en bougeant.
+  person.drawImage(mask, 0, 254, 256, 1, 0, height - 2, width, 300);
+  person.drawImage(mask, 0, 0, 1, 256, -300, 0, 302, height);
+  person.drawImage(mask, 255, 0, 1, 256, width - 2, 0, 302, height);
+  person.setTransform(1, 0, 0, 1, 0, 0);
+  person.globalCompositeOperation = 'source-in';
+  person.drawImage(c.canvas, 0, 0);
+  c.save();
+  drawScene(c, performance.now() / 1000);
+  c.restore();
+  c.drawImage(person.canvas, 0, 0);
+}/** Suite de nombres toujours identique : le décor ne change pas d'une image à l'autre. */
 function steadyRandom(seed) {
   let value = seed;
   return () => {
@@ -284,60 +294,75 @@ function steadyRandom(seed) {
 
 const sceneCache = new Map();
 /** Partie fixe d'un décor, dessinée une seule fois. */
-function still(name, draw) {
+function still(name) {
   if (!sceneCache.has(name)) {
     const canvas = makeCanvas(1080, 1920);
-    draw(canvas.getContext('2d'));
+    SCENES[name](canvas.getContext('2d'));
     sceneCache.set(name, canvas);
   }
   return sceneCache.get(name);
 }
 
-function drawBeach(c, time) {
-  c.drawImage(still('beach', (s) => {
-    s.fillStyle = gradient(s, 0, 0, 0, 1060, '#2f8fe0', '#7cc7f2', '#ffe2b0', '#ffb876');
-    s.fillRect(0, 0, 1080, 1060);
-    const sun = s.createRadialGradient(800, 620, 30, 800, 620, 420);
-    sun.addColorStop(0, '#fffbe8');
-    sun.addColorStop(0.16, '#fff2c0');
-    sun.addColorStop(0.3, 'rgb(255 220 140 / .45)');
-    sun.addColorStop(1, 'rgb(255 200 120 / 0)');
-    s.fillStyle = sun;
-    s.fillRect(0, 0, 1080, 1060);
-    s.fillStyle = 'rgb(255 255 255 / .75)';
-    for (const [x, y, r] of [[190, 330, 60], [260, 300, 80], [350, 335, 58], [640, 190, 46], [705, 170, 60], [770, 195, 42]]) {
-      s.beginPath();
-      s.ellipse(x, y, r * 1.5, r * 0.62, 0, 0, Math.PI * 2);
-      s.fill();
-    }
-    s.fillStyle = gradient(s, 0, 1060, 0, 1480, '#1583b8', '#1fa9c9', '#6fdcd6');
-    s.fillRect(0, 1060, 1080, 430);
-    s.fillStyle = gradient(s, 0, 1440, 0, 1920, '#f3d9a4', '#e2b976');
+const SCENES = {};
+/** Petite boule blanche toute prête : la recopier va bien plus vite que la redessiner. */
+let dot = null;
+function drawDot(c, x, y, r) {
+  if (!dot) {
+    dot = makeCanvas(64, 64);
+    const d = dot.getContext('2d');
+    d.fillStyle = '#fff';
+    d.arc(32, 32, 31, 0, Math.PI * 2);
+    d.fill();
+  }
+  c.drawImage(dot, x - r, y - r, r * 2, r * 2);
+}
+SCENES.beach = (s) => {
+  s.fillStyle = gradient(s, 0, 0, 0, 1060, '#2f8fe0', '#7cc7f2', '#ffe2b0', '#ffb876');
+  s.fillRect(0, 0, 1080, 1060);
+  const sun = s.createRadialGradient(800, 620, 30, 800, 620, 420);
+  sun.addColorStop(0, '#fffbe8');
+  sun.addColorStop(0.16, '#fff2c0');
+  sun.addColorStop(0.3, 'rgb(255 220 140 / .45)');
+  sun.addColorStop(1, 'rgb(255 200 120 / 0)');
+  s.fillStyle = sun;
+  s.fillRect(0, 0, 1080, 1060);
+  s.fillStyle = 'rgb(255 255 255 / .75)';
+  for (const [x, y, r] of [[190, 330, 60], [260, 300, 80], [350, 335, 58], [640, 190, 46], [705, 170, 60], [770, 195, 42]]) {
     s.beginPath();
-    s.moveTo(0, 1470);
-    s.quadraticCurveTo(540, 1410, 1080, 1480);
-    s.lineTo(1080, 1920);
-    s.lineTo(0, 1920);
+    s.ellipse(x, y, r * 1.5, r * 0.62, 0, 0, Math.PI * 2);
     s.fill();
-    s.strokeStyle = '#6d4420'; // palmier
-    s.lineCap = 'round';
-    s.lineWidth = 34;
-    s.beginPath();
-    s.moveTo(60, 1560);
-    s.quadraticCurveTo(70, 1080, 190, 720);
-    s.stroke();
-    s.lineWidth = 12;
-    for (const [dx, dy] of [[-230, 20], [-190, -110], [-60, -190], [110, -190], [240, -90], [260, 60], [150, 170], [-120, 160]]) {
-      for (let i = 1; i <= 16; i += 1) {
-        const p = i / 16, x = 190 + dx * p, y = 720 + dy * p + 110 * p * p, size = 66 * Math.sin(Math.PI * Math.min(1, p * 0.85 + 0.12));
-        s.strokeStyle = i % 2 ? '#1f7a3d' : '#2c9a4e';
-        s.beginPath();
-        s.moveTo(x, y);
-        s.lineTo(x - size * 0.3 * Math.sign(dy || 1), y + size);
-        s.stroke();
-      }
+  }
+  s.fillStyle = gradient(s, 0, 1060, 0, 1480, '#1583b8', '#1fa9c9', '#6fdcd6');
+  s.fillRect(0, 1060, 1080, 430);
+  s.fillStyle = gradient(s, 0, 1440, 0, 1920, '#f3d9a4', '#e2b976');
+  s.beginPath();
+  s.moveTo(0, 1470);
+  s.quadraticCurveTo(540, 1410, 1080, 1480);
+  s.lineTo(1080, 1920);
+  s.lineTo(0, 1920);
+  s.fill();
+  s.strokeStyle = '#6d4420'; // palmier
+  s.lineCap = 'round';
+  s.lineWidth = 34;
+  s.beginPath();
+  s.moveTo(60, 1560);
+  s.quadraticCurveTo(70, 1080, 190, 720);
+  s.stroke();
+  s.lineWidth = 12;
+  for (const [dx, dy] of [[-230, 20], [-190, -110], [-60, -190], [110, -190], [240, -90], [260, 60], [150, 170], [-120, 160]]) {
+    for (let i = 1; i <= 16; i += 1) {
+      const p = i / 16, x = 190 + dx * p, y = 720 + dy * p + 110 * p * p, size = 66 * Math.sin(Math.PI * Math.min(1, p * 0.85 + 0.12));
+      s.strokeStyle = i % 2 ? '#1f7a3d' : '#2c9a4e';
+      s.beginPath();
+      s.moveTo(x, y);
+      s.lineTo(x - size * 0.3 * Math.sign(dy || 1), y + size);
+      s.stroke();
     }
-  }), 0, 0);
+  }
+};
+
+function drawBeach(c, time) {
+  c.drawImage(still('beach'), 0, 0);
   c.strokeStyle = 'rgb(255 255 255 / .55)';
   for (let row = 0; row < 7; row += 1) {
     const y = 1100 + row * row * 8 + Math.sin(time * 0.8 + row) * 6;
@@ -356,69 +381,71 @@ const stars = (() => {
   return Array.from({ length: 170 }, () => ({ x: random() * 1080, y: random() * 1920, r: 1 + random() * 3, at: random() * 7 }));
 })();
 
-function drawSpace(c, time) {
-  c.drawImage(still('space', (s) => {
-    s.fillStyle = gradient(s, 0, 0, 1080, 1920, '#05030f', '#140a33', '#060414');
+SCENES.space = (s) => {
+  s.fillStyle = gradient(s, 0, 0, 1080, 1920, '#05030f', '#140a33', '#060414');
+  s.fillRect(0, 0, 1080, 1920);
+  for (const [x, y, r, color] of [[250, 1300, 620, '140 60 220'], [900, 500, 560, '30 110 220'], [620, 1750, 480, '230 70 140']]) {
+    const cloud = s.createRadialGradient(x, y, 0, x, y, r);
+    cloud.addColorStop(0, `rgb(${color} / .42)`);
+    cloud.addColorStop(1, `rgb(${color} / 0)`);
+    s.fillStyle = cloud;
     s.fillRect(0, 0, 1080, 1920);
-    for (const [x, y, r, color] of [[250, 1300, 620, '140 60 220'], [900, 500, 560, '30 110 220'], [620, 1750, 480, '230 70 140']]) {
-      const cloud = s.createRadialGradient(x, y, 0, x, y, r);
-      cloud.addColorStop(0, `rgb(${color} / .42)`);
-      cloud.addColorStop(1, `rgb(${color} / 0)`);
-      s.fillStyle = cloud;
-      s.fillRect(0, 0, 1080, 1920);
-    }
-    const planet = s.createRadialGradient(170, 330, 20, 230, 400, 190);
-    planet.addColorStop(0, '#ffe0a8');
-    planet.addColorStop(0.5, '#e2894a');
-    planet.addColorStop(1, '#4b1c22');
-    const ring = (from, to) => {
-      s.strokeStyle = 'rgb(255 222 170 / .75)';
-      s.lineWidth = 20;
-      s.beginPath();
-      s.ellipse(230, 400, 290, 66, -0.35, from, to);
-      s.stroke();
-    };
-    ring(Math.PI, Math.PI * 2);
-    s.fillStyle = planet;
+  }
+  const planet = s.createRadialGradient(170, 330, 20, 230, 400, 190);
+  planet.addColorStop(0, '#ffe0a8');
+  planet.addColorStop(0.5, '#e2894a');
+  planet.addColorStop(1, '#4b1c22');
+  const ring = (from, to) => {
+    s.strokeStyle = 'rgb(255 222 170 / .75)';
+    s.lineWidth = 20;
     s.beginPath();
-    s.arc(230, 400, 170, 0, Math.PI * 2);
-    s.fill();
-    ring(0, Math.PI);
-  }), 0, 0);
+    s.ellipse(230, 400, 290, 66, -0.35, from, to);
+    s.stroke();
+  };
+  ring(Math.PI, Math.PI * 2);
+  s.fillStyle = planet;
+  s.beginPath();
+  s.arc(230, 400, 170, 0, Math.PI * 2);
+  s.fill();
+  ring(0, Math.PI);
+};
+
+function drawSpace(c, time) {
+  c.drawImage(still('space'), 0, 0);
   c.fillStyle = '#fff';
   for (const { x, y, r, at } of stars) {
     c.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(time * 0.9 + at));
-    c.beginPath();
-    c.arc((x + time * r * 5) % 1080, y, r, 0, Math.PI * 2);
-    c.fill();
+    drawDot(c, (x + time * r * 5) % 1080, y, r);
   }
 }
 
-function drawCity(c, time) {
-  c.drawImage(still('city', (s) => {
-    s.fillStyle = gradient(s, 0, 0, 0, 1920, '#0a0b2e', '#3a1c6b', '#c13c86', '#ff8a5c');
-    s.fillRect(0, 0, 1080, 1920);
-    s.fillStyle = '#fff6dc';
-    s.beginPath();
-    s.arc(820, 300, 90, 0, Math.PI * 2);
-    s.fill();
-    const random = steadyRandom(21);
-    [['#3b2470', 760, 0.15], ['#20154a', 960, 0.35], ['#0d0a26', 1180, 0.5]].forEach(([color, base, lit]) => {
-      for (let x = -40; x < 1080;) {
-        const w = 110 + random() * 120, y = base + random() * 330;
-        s.fillStyle = color;
-        s.fillRect(x, y, w, 1920 - y);
-        for (let wy = y + 24; wy < 1900; wy += 40) {
-          for (let wx = x + 16; wx < x + w - 24; wx += 32) {
-            if (random() > lit) continue;
-            s.fillStyle = ['#ffd98a', '#ffc04d', '#9fe8ff'][Math.floor(random() * 3)];
-            s.fillRect(wx, wy, 14, 20);
-          }
+SCENES.city = (s) => {
+  s.fillStyle = gradient(s, 0, 0, 0, 1920, '#0a0b2e', '#3a1c6b', '#c13c86', '#ff8a5c');
+  s.fillRect(0, 0, 1080, 1920);
+  s.fillStyle = '#fff6dc';
+  s.beginPath();
+  s.arc(820, 300, 90, 0, Math.PI * 2);
+  s.fill();
+  const random = steadyRandom(21);
+  [['#3b2470', 760, 0.15], ['#20154a', 960, 0.35], ['#0d0a26', 1180, 0.5]].forEach(([color, base, lit]) => {
+    for (let x = -40; x < 1080;) {
+      const w = 110 + random() * 120, y = base + random() * 330;
+      s.fillStyle = color;
+      s.fillRect(x, y, w, 1920 - y);
+      for (let wy = y + 24; wy < 1900; wy += 40) {
+        for (let wx = x + 16; wx < x + w - 24; wx += 32) {
+          if (random() > lit) continue;
+          s.fillStyle = ['#ffd98a', '#ffc04d', '#9fe8ff'][Math.floor(random() * 3)];
+          s.fillRect(wx, wy, 14, 20);
         }
-        x += w + 6;
       }
-    });
-  }), 0, 0);
+      x += w + 6;
+    }
+  });
+};
+
+function drawCity(c, time) {
+  c.drawImage(still('city'), 0, 0);
   for (const [x, y, color, speed] of [[180, 1010, '255 60 90', 1.4], [560, 900, '255 60 90', 1.1], [930, 1060, '90 220 255', 1.8]]) {
     const glow = c.createRadialGradient(x, y, 2, x, y, 46);
     glow.addColorStop(0, `rgb(${color} / ${0.5 + 0.5 * Math.sin(time * speed * 3)})`);
@@ -444,9 +471,7 @@ function drawSnow(c) {
   c.fillStyle = '#fff';
   for (const { x, y, r, speed, at } of flakes) {
     c.globalAlpha = r > 14 ? 0.6 : 0.88;
-    c.beginPath();
-    c.arc((x + Math.sin(time * 0.9 + at) * 46) % 1200 - 60, (y + time * speed) % 2000 - 40, r, 0, Math.PI * 2);
-    c.fill();
+    drawDot(c, (x + Math.sin(time * 0.9 + at) * 46) % 1200 - 60, (y + time * speed) % 2000 - 40, r);
   }
   c.restore();
 }
