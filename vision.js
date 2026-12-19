@@ -1,5 +1,5 @@
 'use strict';
-// Recherche des visages et de la personne dans l'image. Tourne à part, dans un Worker : l'écran, les
+// Recherche des visages dans l'image. Tourne à part, dans un Worker : l'écran, les
 // doigts et la vidéo ne l'attendent jamais. Si le téléphone ne le permet pas, la page s'en sert directement.
 
 (() => {
@@ -8,9 +8,6 @@ const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmar
   + 'face_landmarker/float16/1/face_landmarker.task';
 const FINDER_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/'
   + 'blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
-
-const PERSON_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/'
-  + 'selfie_segmenter/float16/1/selfie_segmenter.tflite';
 
 const FACE_HOLD = 1200; // ms : un visage perdu de vue un instant reste caché
 // De combien le flou dépasse le contour mesuré, vers le front, le menton et les oreilles.
@@ -40,21 +37,15 @@ const openLibrary = () => {
 
 // L'outil ne supporte pas deux chargements à la fois : ils passent l'un après l'autre.
 let line = Promise.resolve();
-function load(kind) {
-  const turn = line.then(() => open(kind));
+function load() {
+  const turn = line.then(() => open());
   line = turn.catch(() => {});
   return turn;
 }
 
-async function open(kind) {
+async function open() {
   const { tools, files } = await openLibrary();
   const setup = (modelAssetPath) => ({ baseOptions: { modelAssetPath, delegate: 'CPU' }, runningMode: 'IMAGE' });
-  if (kind === 'person') {
-    if (!models.person) models.person = await tools.ImageSegmenter.createFromOptions(files, {
-      ...setup(PERSON_MODEL), outputConfidenceMasks: true, outputCategoryMask: false,
-    });
-    return;
-  }
   if (!models.finder) models.finder = await tools.FaceDetector.createFromOptions(files, {
     ...setup(FINDER_MODEL), minDetectionConfidence: 0.35,
   });
@@ -226,66 +217,11 @@ function findFaces(image, now, fresh, hints = []) {
   if (everywhere || !faces.length || now - scannedAt > 220) {
     scannedAt = now;
     for (let i = 0; i < (faces.length && !everywhere ? 3 : 4); i += 1) scanNext(now, everywhere);
-  }  return faces;
+  }
+  return faces;
 }
 
-const person = new Float32Array(256 * 256);
-const stack = new Int32Array(256 * 256);
-
-/** Parcourt chaque morceau d'un seul tenant où `inside` est vrai : `done(début, fin)` dans `stack`. */
-function eachPiece(inside, done) {
-  const seen = new Uint8Array(256 * 256);
-  let end = 0;
-  for (let first = 0; first < seen.length; first += 1) {
-    if (seen[first] || !inside(first)) continue;
-    const start = end;
-    stack[end++] = first;
-    seen[first] = 1;
-    for (let k = start; k < end; k += 1) {
-      const at = stack[k], x = at % 256;
-      for (const next of [x > 0 ? at - 1 : -1, x < 255 ? at + 1 : -1, at - 256, at + 256]) {
-        if (next < 0 || next >= seen.length || seen[next] || !inside(next)) continue;
-        seen[next] = 1;
-        stack[end++] = next;
-      }
-    }
-    done(start, end);
-  }
-}
-
-/** Transparence de chaque point : 255 sur la personne, 0 sur le décor. */
-function findPerson(image, now, fresh) {
-  const result = models.person.segment(image), found = result.confidenceMasks[0].getAsFloat32Array();
-  for (let i = 0; i < person.length; i += 1) {
-    // Les bords immobiles ne tremblent pas ; ce qui bouge change tout de suite, sans traînée.
-    const gap = found[i] - person[i];
-    person[i] += gap * (fresh ? 1 : Math.min(1, 0.5 + Math.abs(gap) * 1.5));
-  }
-  result.close();
-
-  // Seulement la personne : les bouts isolés du décor partent, les petits trous dans le corps se bouchent.
-  const pieces = [];
-  eachPiece((i) => person[i] > 0.25, (start, end) => {
-    let solid = 0;
-    for (let k = start; k < end; k += 1) if (person[stack[k]] > 0.5) solid += 1;
-    pieces.push({ solid, list: stack.slice(start, end) });
-  });
-  const biggest = Math.max(0, ...pieces.map(({ solid }) => solid));
-  const clean = Float32Array.from(person);
-  for (const { solid, list } of pieces) if (solid < biggest * 0.12) for (const i of list) clean[i] = 0;
-  eachPiece((i) => clean[i] <= 0.5, (start, end) => {
-    if (end - start < 120) for (let k = start; k < end; k += 1) clean[stack[k]] = 1;
-  });
-
-  const pixels = new Uint8ClampedArray(256 * 256 * 4);
-  for (let i = 0; i < clean.length; i += 1) {
-    const part = Math.min(1, Math.max(0, (clean[i] - 0.35) / 0.45));
-    pixels[i * 4 + 3] = part * part * (3 - 2 * part) * 255;
-  }
-  return pixels;
-}
-
-const look = (kind, ...details) => (kind === 'person' ? findPerson : findFaces)(...details);
+const look = (kind, ...details) => findFaces(...details);
 
 if (typeof document !== 'undefined') {
   self.Vision = { load, look };
@@ -294,9 +230,9 @@ if (typeof document !== 'undefined') {
 self.onmessage = async ({ data: { kind, image, now, fresh, hints } }) => {
   try {
     if (!image) {
-      await load(kind);
+      await load();
       // Le premier calcul est toujours lent : on le fait à vide, avant le premier vrai.
-      const blank = new OffscreenCanvas(kind === 'person' ? 256 : 720, kind === 'person' ? 256 : 1280);
+      const blank = new OffscreenCanvas(720, 1280);
       blank.getContext('2d').fillRect(0, 0, 1, 1);
       look(kind, blank, 0, true);
       self.postMessage({ kind, loaded: true });
@@ -304,7 +240,7 @@ self.onmessage = async ({ data: { kind, image, now, fresh, hints } }) => {
     }
     const found = look(kind, image, now, fresh, hints);
     image.close();
-    self.postMessage({ kind, found, now }, kind === 'person' ? [found.buffer] : []);
+    self.postMessage({ kind, found, now });
   } catch (error) {
     self.postMessage({ kind, error: String(error) });
   }

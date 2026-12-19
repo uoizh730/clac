@@ -1,5 +1,5 @@
 'use strict';
-// Suit un visage ou une personne sur chaque image de la caméra. La recherche (vision.js) est lente : elle répond
+// Suit un visage sur chaque image de la caméra. La recherche (vision.js) est lente : elle répond
 // pour une image déjà passée. Ici on mesure de combien la zone a bougé depuis, sur une image minuscule : le filtre
 // tombe juste sur l'image du moment, et la caméra s'affiche toujours à pleine vitesse.
 

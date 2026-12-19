@@ -1,6 +1,6 @@
 'use strict';
 // Filtres ajoutés à droite de No face. Aucun ne modifie le visage ni le corps : on pose un objet
-// par-dessus, ou on change le décor derrière.
+// par-dessus ou autour.
 
 const EXTRA_FILTERS = [
   {
@@ -33,25 +33,24 @@ const EXTRA_FILTERS = [
     paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawShades),
   },
   {
-    id: 'beach',
-    name: 'Plage',
-    icon: '<circle cx="12" cy="9" r="4"/><path d="M2 16q2.5 -2 5 0t5 0 5 0 5 0M2 20q2.5 -2 5 0t5 0 5 0 5 0"/>',
-    load: () => loadVision('person'),
-    paint: (c, zoomed, paint) => paintElsewhere(c, zoomed, paint, drawBeach),
+    id: 'music',
+    name: 'Casque audio',
+    icon: '<path d="M4 15v-2a8 8 0 0 1 16 0v2"/><rect x="2.5" y="14" width="4" height="7" rx="1.6"/><rect x="17.5" y="14" width="4" height="7" rx="1.6"/>',
+    load: () => loadVision('face'),
+    paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawHeadphones),
   },
   {
-    id: 'space',
-    name: 'Espace',
+    id: 'planets',
+    name: 'Planètes',
     icon: '<circle cx="12" cy="12" r="5"/><path d="M7.5  14.5 C2 18 2 20 5 19s13-7 15-11-1-3-4 0"/>',
-    load: () => loadVision('person'),
-    paint: (c, zoomed, paint) => paintElsewhere(c, zoomed, paint, drawSpace),
+    load: () => loadVision('face'),
+    paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawPlanets),
   },
   {
-    id: 'city',
-    name: 'Ville la nuit',
-    icon: '<path d="M3 21V10h5v11M8 21V4h7v17M15 21v-9h6v9M11 8h1M11 12h1M11 16h1"/>',
-    load: () => loadVision('person'),
-    paint: (c, zoomed, paint) => paintElsewhere(c, zoomed, paint, drawCity),
+    id: 'fireworks',
+    name: 'Feu d’artifice',
+    icon: '<path d="M12 3v5M12 16v5M3 12h5M16 12h5M5.6 5.6l3.2 3.2M15.2 15.2l3.2 3.2M18.4 5.6l-3.2 3.2M8.8 15.2l-3.2 3.2"/>',
+    paint: (c) => drawFireworks(c),
   },
   {
     id: 'snow',
@@ -88,6 +87,7 @@ function paintOnFaces(c, zoomed, paint, draw) {
   }
   showFilterStatus(shown ? '' : 'Aucun visage détecté');
 }
+
 function gradient(c, x0, y0, x1, y1, ...colors) {
   const fill = c.createLinearGradient(x0, y0, x1, y1);
   colors.forEach((color, i) => fill.addColorStop(i / (colors.length - 1), color));
@@ -227,71 +227,189 @@ function drawShades(c, { turn }) {
   }
 }
 
-// --- Autre décor, comme un fond vert ----------------------------------------
+/** Boule éclairée d'en haut à gauche. */
+function drawBall(c, x, y, r, light, color, dark) {
+  const shine = c.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  shine.addColorStop(0, light);
+  shine.addColorStop(0.5, color);
+  shine.addColorStop(1, dark);
+  c.fillStyle = shine;
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.fill();
+}
 
-let cutout = null; // { small, mask, person, at, zoomed, track } : `mask` est la silhouette trouvée dans l'image prise à `at`
-
-function askPerson(frame, paint, zoomed) {
-  cutout ??= {
-    small: makeSender(256, 256),
-    mask: makeCanvas(256, 256).getContext('2d'),
-    person: makeCanvas(1080, 1920).getContext('2d'),
-    at: -Infinity,
+function drawHeadphones(c, { top, turn }) {
+  const time = performance.now() / 1000;
+  const beat = Math.max(0, Math.sin(time * Math.PI * 4)) ** 3; // deux battements par seconde
+  const cupX = (side) => side * 58 + turn * 10, cupY = 8, high = -top - 24;
+  // Ondes qui partent des écouteurs, vers l'extérieur.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i += 1) {
+      const age = (time * 1.6 + i / 3) % 1;
+      c.strokeStyle = `rgb(${side < 0 ? '60 220 255' : '255 70 200'} / ${0.85 * (1 - age)})`;
+      c.lineWidth = 3.5;
+      c.beginPath();
+      c.arc(cupX(side), cupY, 22 + age * 34, side < 0 ? Math.PI - 0.7 : -0.7, side < 0 ? Math.PI + 0.7 : 0.7);
+      c.stroke();
+    }
+  }
+  // Arceau, par-dessus les cheveux.
+  const band = (width, color) => {
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.beginPath();
+    c.moveTo(cupX(-1), cupY - 14);
+    c.bezierCurveTo(-64 + turn * 10, high - 12, -34 + turn * 14, high - 14, turn * 14, high - 14);
+    c.bezierCurveTo(34 + turn * 14, high - 14, 64 + turn * 10, high - 12, cupX(1), cupY - 14);
+    c.stroke();
   };
-  // `paint` recadre au format demandé : on demande l'image entière, resserrée ensuite dans le carré.
-  cutout.small.c.setTransform(256 / 1080, 0, 0, 256 / 1920, 0, 0);
-  paint(cutout.small.c, 1080, 1920, zoomed);
-  ask('person', cutout.small, frame.time, frame.time - cutout.at > 700, (pixels, at) => {
-    if (frame.facing !== facing) return;
-    cutout.mask.putImageData(new ImageData(pixels, 256, 256), 0, 0);
-    const inside = (x, y) => {
-      const mx = Math.floor((540 + (x - 540) * zoomed) / 1080 * 256), my = Math.floor((960 + (y - 960) * zoomed) / 1920 * 256);
-      return mx >= 0 && my >= 0 && mx < 256 && my < 256 && pixels[(my * 256 + mx) * 4 + 3] > 200;
+  band(13, '#0e0f14');
+  band(9, gradient(c, -60, 0, 60, 0, '#2b2e3a', '#5b6075', '#2b2e3a'));
+  band(1.6, 'rgb(255 255 255 / .45)');
+  for (const side of [-1, 1]) {
+    const x = cupX(side), wide = 12 * Math.max(0.45, 1 - side * turn), glow = side < 0 ? '60 220 255' : '255 70 200';
+    c.fillStyle = '#0b0c10'; // coussinet
+    c.beginPath();
+    c.ellipse(x - side * 3, cupY, wide, 25, 0, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = gradient(c, x - wide, 0, x + wide, 0, '#3a3e4e', '#70768e', '#2a2d39');
+    c.beginPath();
+    c.ellipse(x + side * 3, cupY, wide * 0.85, 22, 0, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = `rgb(${glow} / ${0.6 + beat * 0.4})`; // anneau lumineux
+    c.lineWidth = 2.4 + beat * 1.6;
+    c.beginPath();
+    c.ellipse(x + side * 4, cupY, wide * 0.5, 14, 0, 0, Math.PI * 2);
+    c.stroke();
+  }
+  // Notes de musique qui s'envolent.
+  for (let i = 0; i < 4; i += 1) {
+    const age = (time * 0.35 + i / 4) % 1, side = i % 2 ? 1 : -1;
+    const x = side * (80 + age * 26) + Math.sin(time * 3 + i * 2) * 6, y = -10 - age * 110;
+    c.globalAlpha = Math.min(1, age * 6, (1 - age) * 3);
+    c.strokeStyle = c.fillStyle = ['#3cdcff', '#ff46c8', '#ffe14d', '#7dff8a'][i];
+    c.lineWidth = 2.6;
+    c.beginPath();
+    c.ellipse(x, y, 6, 4.4, -0.4, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.moveTo(x + 5, y - 1);
+    c.lineTo(x + 5, y - 24);
+    c.quadraticCurveTo(x + 8, y - 16, x + 15, y - 14);
+    c.stroke();
+  }
+  c.globalAlpha = 1;
+}
+
+const PLANETS = [
+  { r: 19, at: 0, colors: ['#ffe9c4', '#e8a055', '#6e3416'], ring: '#ffdca0' },
+  { r: 13, at: 1.35, colors: ['#d8f4ff', '#3d8bff', '#0d2470'] },
+  { r: 10, at: 2.5, colors: ['#ffd2c2', '#f0563a', '#6b140d'] },
+  { r: 15, at: 3.7, colors: ['#f3dcff', '#a45cf0', '#3c1276'] },
+  { r: 12, at: 5, colors: ['#e2ffdc', '#3fce7c', '#0c5030'] },
+];
+
+/** Planètes qui tournent autour du haut de la tête : elles passent derrière, puis devant les cheveux. */
+function drawPlanets(c, { top, turn }) {
+  const time = performance.now() / 1000;
+  c.translate(turn * 14, -top - 38); // au-dessus du front : rien ne passe sur le visage
+  c.rotate(-0.12);
+  const wide = 106, deep = 22, hidden = 46; // derrière la tête, entre -hidden et hidden, on ne voit rien
+  c.lineWidth = 1.6;
+  c.strokeStyle = 'rgb(255 255 255 / .5)';
+  const edge = Math.acos(hidden / wide);
+  c.beginPath();
+  c.ellipse(0, 0, wide, deep, 0, -edge, Math.PI + edge);
+  c.stroke();
+  for (let i = 0; i < 14; i += 1) { // poussière d'étoiles sur le trajet
+    const angle = time * 0.9 + i * 0.449, x = Math.cos(angle) * wide, y = Math.sin(angle) * deep;
+    if (Math.sin(angle) < 0 && Math.abs(x) < hidden) continue;
+    c.globalAlpha = 0.35 + 0.6 * Math.abs(Math.sin(time * 4 + i * 1.7));
+    drawDot(c, x, y + Math.sin(i * 5) * 6, 1.5);
+  }
+  c.globalAlpha = 1;
+  const placed = PLANETS.map((planet) => {
+    const angle = time * 0.9 + planet.at;
+    return { ...planet, x: Math.cos(angle) * wide, near: Math.sin(angle) };
+  }).sort((a, b) => a.near - b.near);
+  for (const { r, colors, ring, x, near } of placed) {
+    if (near < 0 && Math.abs(x) < hidden - r) continue;
+    const size = r * (1 + near * 0.22), y = near * deep;
+    c.save();
+    if (near < 0) { // la tête en cache une partie
+      c.beginPath();
+      c.rect(x < 0 ? -200 : hidden, -60, 200 - hidden, 120);
+      c.clip();
+    }
+    const half = (from, to) => {
+      c.strokeStyle = ring;
+      c.lineWidth = size * 0.26;
+      c.beginPath();
+      c.ellipse(x, y, size * 1.75, size * 0.5, -0.35, from, to);
+      c.stroke();
     };
-    Object.assign(cutout, { at, zoomed, pixels, facing: frame.facing, track: catchUp(makeTrack(frame, 0, 0, 1080, 1920, inside)) });
-  });
+    if (ring) half(Math.PI, Math.PI * 2);
+    drawBall(c, x, y, size, ...colors);
+    if (ring) half(0, Math.PI);
+    c.restore();
+  }
 }
 
-function paintElsewhere(c, zoomed, paint, drawScene) {
-  if (!visionReady.person) {
-    showFilterStatus('Chargement du filtre…');
-    return;
-  }
-  showFilterStatus('');
-  const frame = seeFrame(paint);
-  if (frame) {
-    if (cutout?.track) advance(cutout.track, frame);
-    if (canAsk() && !otherFirst('face', facesAt)) askPerson(frame, paint, zoomed);
-  }
-  if (!cutout?.track || cutout.facing !== facing || performance.now() - cutout.at > 2000) return;
-  const { width, height } = c.canvas, { mask: { canvas: mask }, person, track, zoomed: before } = cutout;
-  const exact = fineSilhouette(cutout, paint, zoomed);
-  person.setTransform(1, 0, 0, 1, 0, 0);
-  person.globalCompositeOperation = 'source-over';
-  person.clearRect(0, 0, width, height);
-  if (exact) person.drawImage(exact, 0, 0, width, height);
-  else {
-    // Sans carte graphique : la silhouette grossière suit la personne d'un bloc.
-    const { p, q, e, f } = motionOf(track), k = zoomed / before;
-    const cx = width / 2, cy = height / 2;
-    const x = cx - cx / before, y = cy - cy / before; // coin de l'image fouillée, sans zoom
-    person.setTransform(p * k, q * k, -q * k, p * k, cx + (p * x - q * y + e - cx) * zoomed, cy + (q * x + p * y + f - cy) * zoomed);
-    person.drawImage(mask, 0, 0, width, height);
-    // Le corps continue hors de l'image : sans ça, un liseré de décor apparaîtrait au bord en bougeant.
-    person.drawImage(mask, 0, 254, 256, 1, 0, height - 2, width, 300);
-    person.drawImage(mask, 0, 0, 1, 256, -300, 0, 302, height);
-    person.drawImage(mask, 255, 0, 1, 256, width - 2, 0, 302, height);
-  }
-  person.setTransform(1, 0, 0, 1, 0, 0);
-  person.globalCompositeOperation = 'source-in';
-  person.drawImage(c.canvas, 0, 0);
+// --- Feu d'artifice ---------------------------------------------------------
+
+const FIREWORK_COLORS = ['255 80 90', '255 200 60', '90 220 255', '200 110 255', '110 255 140', '255 130 210'];
+const ROCKETS = 5, ROCKET_LIFE = 2.6; // s entre le départ et la dernière étincelle
+
+function drawFireworks(c) {
+  const time = performance.now() / 1000;
   c.save();
-  drawScene(c, performance.now() / 1000);
+  c.lineCap = 'round';
+  for (let i = 0; i < ROCKETS; i += 1) {
+    const clock = time / ROCKET_LIFE + i / ROCKETS, turn = Math.floor(clock), age = clock - turn;
+    const random = steadyRandom(turn * 977 + i * 131 + 11);
+    for (let k = 0; k < 3; k += 1) random(); // les premiers nombres se ressemblent d'un tir à l'autre
+    const x = 140 + random() * 800, y = 210 + random() * 430, size = 270 + random() * 170;
+    const color = FIREWORK_COLORS[Math.floor(random() * FIREWORK_COLORS.length)];
+    if (age < 0.25) { // la fusée monte
+      const up = age / 0.25, from = 1100 + (y - 1100) * (1 - (1 - up) ** 2);
+      const line = c.createLinearGradient(0, from, 0, from + 110);
+      line.addColorStop(0, '#fff');
+      line.addColorStop(1, `rgb(${color} / 0)`);
+      c.globalAlpha = Math.min(1, up * 4);
+      c.strokeStyle = line;
+      c.lineWidth = 7;
+      c.beginPath();
+      c.moveTo(x, from);
+      c.lineTo(x, from + 110);
+      c.stroke();
+      continue;
+    }
+    const open = (age - 0.25) / 0.75, spread = 1 - (1 - open) ** 3, tail = Math.max(0, spread - 0.2 * (1 - open) - 0.05);
+    const trails = new Path2D();
+    for (let k = 0; k < 90; k += 1) {
+      const angle = k / 90 * Math.PI * 2 * 3 + random(), far = size * (k % 3 ? (k % 3) * 0.28 + 0.2 : 1);
+      const dx = Math.cos(angle) * far, dy = Math.sin(angle) * far, drop = 130 * open * open;
+      trails.moveTo(x + dx * tail, y + dy * tail + drop * 0.85);
+      trails.lineTo(x + dx * spread, y + dy * spread + drop);
+    }
+    const left = (1 - open) ** 0.7;
+    for (const [width, ink, alpha] of [[26, `rgb(${color})`, 0.28], [12, `rgb(${color})`, 1], [4.5, '#fff', 0.9]]) {
+      c.globalAlpha = alpha * left;
+      c.strokeStyle = ink;
+      c.lineWidth = width * (0.5 + left * 0.5);
+      c.stroke(trails);
+    }
+    if (open < 0.12) { // éclair du départ
+      c.globalAlpha = 1 - open / 0.12;
+      c.fillStyle = '#fff';
+      drawDot(c, x, y, 60 * (0.5 + open * 4));
+    }
+  }
   c.restore();
-  c.drawImage(person.canvas, 0, 0);
 }
 
-/** Suite de nombres toujours identique : le décor ne change pas d'une image à l'autre. */
+/** Suite de nombres toujours identique : le dessin ne change pas d'une image à l'autre. */
 function steadyRandom(seed) {
   let value = seed;
   return () => {
@@ -300,18 +418,6 @@ function steadyRandom(seed) {
   };
 }
 
-const sceneCache = new Map();
-/** Partie fixe d'un décor, dessinée une seule fois. */
-function still(name) {
-  if (!sceneCache.has(name)) {
-    const canvas = makeCanvas(1080, 1920);
-    SCENES[name](canvas.getContext('2d'));
-    sceneCache.set(name, canvas);
-  }
-  return sceneCache.get(name);
-}
-
-const SCENES = {};
 /** Petite boule blanche toute prête : la recopier va bien plus vite que la redessiner. */
 let dot = null;
 function drawDot(c, x, y, r) {
@@ -323,144 +429,6 @@ function drawDot(c, x, y, r) {
     d.fill();
   }
   c.drawImage(dot, x - r, y - r, r * 2, r * 2);
-}
-SCENES.beach = (s) => {
-  s.fillStyle = gradient(s, 0, 0, 0, 1060, '#2f8fe0', '#7cc7f2', '#ffe2b0', '#ffb876');
-  s.fillRect(0, 0, 1080, 1060);
-  const sun = s.createRadialGradient(800, 620, 30, 800, 620, 420);
-  sun.addColorStop(0, '#fffbe8');
-  sun.addColorStop(0.16, '#fff2c0');
-  sun.addColorStop(0.3, 'rgb(255 220 140 / .45)');
-  sun.addColorStop(1, 'rgb(255 200 120 / 0)');
-  s.fillStyle = sun;
-  s.fillRect(0, 0, 1080, 1060);
-  s.fillStyle = 'rgb(255 255 255 / .75)';
-  for (const [x, y, r] of [[190, 330, 60], [260, 300, 80], [350, 335, 58], [640, 190, 46], [705, 170, 60], [770, 195, 42]]) {
-    s.beginPath();
-    s.ellipse(x, y, r * 1.5, r * 0.62, 0, 0, Math.PI * 2);
-    s.fill();
-  }
-  s.fillStyle = gradient(s, 0, 1060, 0, 1480, '#1583b8', '#1fa9c9', '#6fdcd6');
-  s.fillRect(0, 1060, 1080, 430);
-  s.fillStyle = gradient(s, 0, 1440, 0, 1920, '#f3d9a4', '#e2b976');
-  s.beginPath();
-  s.moveTo(0, 1470);
-  s.quadraticCurveTo(540, 1410, 1080, 1480);
-  s.lineTo(1080, 1920);
-  s.lineTo(0, 1920);
-  s.fill();
-  s.strokeStyle = '#6d4420'; // palmier
-  s.lineCap = 'round';
-  s.lineWidth = 34;
-  s.beginPath();
-  s.moveTo(60, 1560);
-  s.quadraticCurveTo(70, 1080, 190, 720);
-  s.stroke();
-  s.lineWidth = 12;
-  for (const [dx, dy] of [[-230, 20], [-190, -110], [-60, -190], [110, -190], [240, -90], [260, 60], [150, 170], [-120, 160]]) {
-    for (let i = 1; i <= 16; i += 1) {
-      const p = i / 16, x = 190 + dx * p, y = 720 + dy * p + 110 * p * p, size = 66 * Math.sin(Math.PI * Math.min(1, p * 0.85 + 0.12));
-      s.strokeStyle = i % 2 ? '#1f7a3d' : '#2c9a4e';
-      s.beginPath();
-      s.moveTo(x, y);
-      s.lineTo(x - size * 0.3 * Math.sign(dy || 1), y + size);
-      s.stroke();
-    }
-  }
-};
-
-function drawBeach(c, time) {
-  c.drawImage(still('beach'), 0, 0);
-  c.strokeStyle = 'rgb(255 255 255 / .55)';
-  for (let row = 0; row < 7; row += 1) {
-    const y = 1100 + row * row * 8 + Math.sin(time * 0.8 + row) * 6;
-    c.lineWidth = 2 + row * 1.3;
-    c.beginPath();
-    for (let x = -60; x <= 1140; x += 60) {
-      const wave = y + Math.sin(x / (50 + row * 14) + time * (1.2 + row * 0.1) + row * 2) * (3 + row * 1.4);
-      c.lineTo(x, wave);
-    }
-    c.stroke();
-  }
-}
-
-const stars = (() => {
-  const random = steadyRandom(7);
-  return Array.from({ length: 170 }, () => ({ x: random() * 1080, y: random() * 1920, r: 1 + random() * 3, at: random() * 7 }));
-})();
-
-SCENES.space = (s) => {
-  s.fillStyle = gradient(s, 0, 0, 1080, 1920, '#05030f', '#140a33', '#060414');
-  s.fillRect(0, 0, 1080, 1920);
-  for (const [x, y, r, color] of [[250, 1300, 620, '140 60 220'], [900, 500, 560, '30 110 220'], [620, 1750, 480, '230 70 140']]) {
-    const cloud = s.createRadialGradient(x, y, 0, x, y, r);
-    cloud.addColorStop(0, `rgb(${color} / .42)`);
-    cloud.addColorStop(1, `rgb(${color} / 0)`);
-    s.fillStyle = cloud;
-    s.fillRect(0, 0, 1080, 1920);
-  }
-  const planet = s.createRadialGradient(170, 330, 20, 230, 400, 190);
-  planet.addColorStop(0, '#ffe0a8');
-  planet.addColorStop(0.5, '#e2894a');
-  planet.addColorStop(1, '#4b1c22');
-  const ring = (from, to) => {
-    s.strokeStyle = 'rgb(255 222 170 / .75)';
-    s.lineWidth = 20;
-    s.beginPath();
-    s.ellipse(230, 400, 290, 66, -0.35, from, to);
-    s.stroke();
-  };
-  ring(Math.PI, Math.PI * 2);
-  s.fillStyle = planet;
-  s.beginPath();
-  s.arc(230, 400, 170, 0, Math.PI * 2);
-  s.fill();
-  ring(0, Math.PI);
-};
-
-function drawSpace(c, time) {
-  c.drawImage(still('space'), 0, 0);
-  c.fillStyle = '#fff';
-  for (const { x, y, r, at } of stars) {
-    c.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(time * 0.9 + at));
-    drawDot(c, (x + time * r * 5) % 1080, y, r);
-  }
-}
-
-SCENES.city = (s) => {
-  s.fillStyle = gradient(s, 0, 0, 0, 1920, '#0a0b2e', '#3a1c6b', '#c13c86', '#ff8a5c');
-  s.fillRect(0, 0, 1080, 1920);
-  s.fillStyle = '#fff6dc';
-  s.beginPath();
-  s.arc(820, 300, 90, 0, Math.PI * 2);
-  s.fill();
-  const random = steadyRandom(21);
-  [['#3b2470', 760, 0.15], ['#20154a', 960, 0.35], ['#0d0a26', 1180, 0.5]].forEach(([color, base, lit]) => {
-    for (let x = -40; x < 1080;) {
-      const w = 110 + random() * 120, y = base + random() * 330;
-      s.fillStyle = color;
-      s.fillRect(x, y, w, 1920 - y);
-      for (let wy = y + 24; wy < 1900; wy += 40) {
-        for (let wx = x + 16; wx < x + w - 24; wx += 32) {
-          if (random() > lit) continue;
-          s.fillStyle = ['#ffd98a', '#ffc04d', '#9fe8ff'][Math.floor(random() * 3)];
-          s.fillRect(wx, wy, 14, 20);
-        }
-      }
-      x += w + 6;
-    }
-  });
-};
-
-function drawCity(c, time) {
-  c.drawImage(still('city'), 0, 0);
-  for (const [x, y, color, speed] of [[180, 1010, '255 60 90', 1.4], [560, 900, '255 60 90', 1.1], [930, 1060, '90 220 255', 1.8]]) {
-    const glow = c.createRadialGradient(x, y, 2, x, y, 46);
-    glow.addColorStop(0, `rgb(${color} / ${0.5 + 0.5 * Math.sin(time * speed * 3)})`);
-    glow.addColorStop(1, `rgb(${color} / 0)`);
-    c.fillStyle = glow;
-    c.fillRect(x - 46, y - 46, 92, 92);
-  }
 }
 
 // --- Neige ------------------------------------------------------------------

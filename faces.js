@@ -33,7 +33,7 @@ const blocksCtx = blocks.getContext('2d', { alpha: false });
 
 let seeker = null;       // Worker, ou false s'il ne marche pas sur ce téléphone
 let seekerWaits = {};    // chargements demandés au Worker
-const visionLoads = {};  // 'face' | 'person' -> promesse
+const visionLoads = {};  // 'face' -> promesse
 const visionReady = {};
 let asked = null;        // { kind, answer, frames } : une seule recherche à la fois
 let restUntil = 0;       // pause entre deux recherches : le téléphone ne chauffe pas et la vidéo reste fluide
@@ -58,8 +58,7 @@ function openSeeker() {
     const question = asked;
     asked = null;
     const spent = performance.now() - now;
-    // La silhouette doit être récente : elle se repose moins longtemps.
-    restUntil = kind === 'person' ? now + Math.max(40, spent * 0.8) : now + Math.max(SEARCH_EVERY, spent * 1.25);
+    restUntil = now + Math.max(SEARCH_EVERY, spent * 1.25);
     if (!error) question?.answer(found, now);
   };
 }
@@ -181,32 +180,24 @@ function followFaces(paint) {
       tracks.clear();
     }
     for (const { track } of tracks.values()) advance(track, frame);
-    if (canAsk() && !otherFirst('person', cutout?.at)) askFaces(frame, paint);
+    if (canAsk()) askFaces(frame, paint);
   }
   return performance.now() - facesAt < FACES_FRESH;
 }
 let facesFacing = '';
 
-// Tant qu'on choisit un filtre, les recherches des autres filtres tournent doucement : changer est instantané.
+// Tant qu'on choisit un filtre, les visages restent suivis doucement : changer est instantané.
 let trayUsedAt = -Infinity;
 const choosing = () => state === 'idle' && performance.now() - trayUsedAt < 8000;
-/** Pendant le choix, l'autre recherche passe de temps en temps avant celle du filtre affiché. */
-const otherFirst = (kind, at = -Infinity) => choosing() && visionReady[kind] && performance.now() - at > 600;
+const FACE_FILTERS = CAMERA_FILTERS.filter(({ load }) => load);
 
 function keepWarm(paint) {
-  if (!choosing()) return;
-  const { id } = CAMERA_FILTERS[cameraFilter];
+  if (!choosing() || !visionReady.face || FACE_FILTERS.includes(CAMERA_FILTERS[cameraFilter])) return;
   const frame = seenFrames.at(-1)?.time >= performance.now() - 12 ? seenFrames.at(-1) : seeFrame(paint);
   if (!frame) return;
-  const usesFaces = ['noface', 'hat', 'crown', 'shades'].includes(id);
-  if (!usesFaces && visionReady.face) {
-    if (frame.facing !== facesFacing) tracks.clear();
-    for (const { track } of tracks.values()) advance(track, frame);
-  }
-  if (cutout?.track) advance(cutout.track, frame);
-  if (!canAsk()) return;
-  if (visionReady.face && frame.time - facesAt > 350) askFaces(frame, paint);
-  else if (visionReady.person && frame.time - (cutout?.at ?? -Infinity) > 350) askPerson(frame, paint, 1);
+  if (frame.facing !== facesFacing) tracks.clear();
+  for (const { track } of tracks.values()) advance(track, frame);
+  if (canAsk() && frame.time - facesAt > 350) askFaces(frame, paint);
 }
 // --- Rendu ------------------------------------------------------------------
 /** Remplace la zone par de gros carrés de couleur moyenne : les traits sont détruits pour de bon. */
@@ -294,22 +285,13 @@ function layoutTray(dragged = 0) {
   });
 }
 
-/** Charge les filtres d'avance, un par un : ils sont prêts quand on en choisit un. */
-async function prepareFilters() {
-  for (const name of Object.keys(SCENES)) {
-    still(name);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  await loadVision('face');
-  await loadVision('person');
-}
+// Charge la recherche des visages d'avance : les filtres sont prêts quand on en choisit un.
 document.getElementById('source').addEventListener('playing', () => {
-  setTimeout(() => prepareFilters().catch(() => {}), 1500);
+  setTimeout(() => loadVision('face').catch(() => {}), 1500);
 }, { once: true });
-
 function toggleTray() {
   trayUsedAt = performance.now();
-  if (tray.classList.toggle('open')) loadVision('face').then(() => loadVision('person')).catch(() => {});
+  if (tray.classList.toggle('open')) loadVision('face').catch(() => {});
 }
 
 const noFilter = document.getElementById('no-filter');
