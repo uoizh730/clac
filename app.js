@@ -51,28 +51,67 @@ async function openCamera(mode) {
 
     if (needsAudio) audioTrack = stream.getAudioTracks()[0] ?? null;
     const track = stream.getVideoTracks()[0];
-    source.srcObject = new MediaStream([track]);
-    await source.play();
     facing = mode;
     videoTrack = track;
     track.addEventListener('ended', reopenIfNeeded);
+    source.srcObject = new MediaStream([track]);
+    playSource();
   } finally {
     opening = false;
   }
 }
 
+/** La caméra est ouverte, mais l'iPhone peut refuser de lancer l'image sans un toucher.
+ *  Ce n'est pas un refus d'autorisation : un simple toucher suffit à débloquer. */
+function playSource() {
+  source.play().catch((error) => {
+    // AbortError : une autre caméra a pris la place entre-temps.
+    if (error.name === 'AbortError' || !source.paused) return;
+    showMessage('Touche le bouton pour lancer la caméra.', 'Lancer', `image : ${error.name}`);
+  });
+}
+
+function showMessage(text, button, detail) {
+  $('message-text').textContent = text;
+  $('retry').textContent = button;
+  $('message-detail').textContent = detail;
+  $('message').hidden = false;
+}
+
+let denials = 0;
+
 async function start() {
+  if (opening) return;
   $('message').hidden = true;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
     await openCamera(facing);
+    denials = 0;
     if (state === 'starting') state = 'idle';
   } catch (error) {
     if (state === 'recording') stopRecording();
-    $('message-text').textContent = error.name === 'NotAllowedError'
-      ? 'Clac a besoin de la caméra et du micro.'
-      : 'Caméra indisponible. Ferme les autres applis qui l’utilisent, puis réessaie.';
-    $('message').hidden = false;
+    const detail = `caméra : ${error.name} ${error.message}`;
+    if (error.name === 'NotAllowedError') {
+      denials += 1;
+      showMessage('L’iPhone bloque la caméra. Va dans Réglages → Apps → Safari → Appareil photo, '
+        + 'choisis « Autoriser », fais pareil pour Micro, puis reviens ici.', 'Réessayer', detail);
+    } else {
+      showMessage('Caméra indisponible. Ferme les autres applis qui l’utilisent, puis réessaie.',
+        'Réessayer', detail);
+    }
+  }
+}
+
+function retry() {
+  if (videoTrack?.readyState === 'live') {
+    // Lancé directement pendant le toucher, sans attente : c'est ce que l'iPhone exige.
+    $('message').hidden = true;
+    playSource();
+  } else if (denials >= 2) {
+    // Safari garde un refus en mémoire tant que la page n'est pas rechargée.
+    location.reload();
+  } else {
+    start();
   }
 }
 
@@ -90,7 +129,7 @@ async function switchCamera() {
 function reopenIfNeeded() {
   if (document.hidden || opening || state === 'starting') return;
   if (videoTrack?.readyState !== 'live') start();
-  else source.play().catch(() => {});
+  else playSource();
 }
 
 /** Copie la caméra dans le canvas, recadrée en 9:16. La vidéo enregistre le canvas, pas la
@@ -333,7 +372,8 @@ document.addEventListener('gesturestart', (event) => event.preventDefault());
 
 // --- Démarrage ------------------------------------------------------------
 
-$('retry').addEventListener('click', start);
+$('retry').addEventListener('click', retry);
+source.addEventListener('playing', () => { $('message').hidden = true; });
 $('discard').addEventListener('click', () => { if (!saving) closeReview(); });
 $('save').addEventListener('click', save);
 

@@ -98,6 +98,8 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
   background: #000;
 }
 
+#message-detail { font-size: 12px; font-weight: 400; color: #999; }
+
 .pill { padding: 14px 28px; border-radius: 999px; background: #fff; color: #000; }
 #save { position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); }
 #discard {
