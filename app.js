@@ -1,7 +1,11 @@
 'use strict';
 
 const HOLD_DELAY = 250;      // ms avant qu'un appui devienne une vidéo
-const LOCK_DISTANCE = 60;    // px à glisser vers le haut pour verrouiller
+const LOCK_DISTANCE = 70;    // px à glisser vers la droite pour verrouiller
+const MIN_RECORDING = 500;   // ms
+const MAX_ZOOM = 6;
+const ZOOM_DOUBLE = 110;     // px à glisser vers le haut pour doubler le zoom
+const DRAG_THRESHOLD = 15;   // px avant qu'un toucher devienne un glissement
 const DOUBLE_TAP_DELAY = 300;
 const MIRROR_SELFIE = true;  // selfie enregistré comme à l'écran
 
@@ -26,7 +30,8 @@ const videoConstraints = (mode) => ({
   frameRate: { ideal: 30 },
 });
 
-/** Ouvre une caméra. Le micro n'est demandé que s'il manque : il continue pendant un changement. */
+/** Ouvre une caméra, et le micro avec. Sur iPhone, rouvrir une caméra peut couper le micro
+ *  déjà ouvert sans le signaler : on en reprend donc un neuf à chaque fois. */
 async function openCamera(mode) {
   if (opening) return;
   opening = true;
@@ -36,22 +41,21 @@ async function openCamera(mode) {
     videoTrack = null;
 
     const video = videoConstraints(mode);
-    const needsAudio = audioTrack?.readyState !== 'live' && state !== 'recording';
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video,
-        audio: needsAudio ? { echoCancellation: false } : false,
-      });
-    } catch (error) {
-      if (!needsAudio) throw error;
-      // Micro refusé : on filme quand même, sans le son.
+      stream = await navigator.mediaDevices.getUserMedia({ video, audio: true });
+    } catch {
+      // Micro refusé : on filme quand même, et startRecording prévient qu'il n'y a pas de son.
       stream = await navigator.mediaDevices.getUserMedia({ video });
     }
 
-    if (needsAudio) audioTrack = stream.getAudioTracks()[0] ?? null;
+    const newAudio = stream.getAudioTracks()[0];
+    if (newAudio) connectMicrophone(newAudio);
+
     const track = stream.getVideoTracks()[0];
     facing = mode;
+    setZoom(1);
+    shownZoom = 1;
     videoTrack = track;
     track.addEventListener('ended', reopenIfNeeded);
     source.srcObject = new MediaStream([track]);
@@ -59,6 +63,37 @@ async function openCamera(mode) {
   } finally {
     opening = false;
   }
+}
+
+// Le micro passe par une sortie audio fixe. La vidéo enregistre cette sortie : on peut donc
+// changer de micro en filmant sans couper ni décaler le son.
+let audio = null; // { context, output, meter, samples, input }
+
+function connectMicrophone(track) {
+  if (!audio) {
+    const context = new AudioContext();
+    const meter = context.createAnalyser();
+    const output = context.createMediaStreamDestination();
+    meter.connect(output);
+    audio = { context, meter, output, samples: new Float32Array(meter.fftSize), input: null };
+  }
+  audio.input?.disconnect();
+  if (audioTrack !== track) audioTrack?.stop();
+  audioTrack = track;
+  audio.input = audio.context.createMediaStreamSource(new MediaStream([track]));
+  audio.input.connect(audio.meter);
+  wakeAudio();
+}
+
+/** L'iPhone met l'audio en pause au lancement ou après un appel : chaque toucher le relance. */
+function wakeAudio() {
+  if (audio && audio.context.state !== 'running') audio.context.resume().catch(() => {});
+}
+
+function microphoneLevel() {
+  if (!audio) return 0;
+  audio.meter.getFloatTimeDomainData(audio.samples);
+  return audio.samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0);
 }
 
 /** La caméra est ouverte, mais l'iPhone peut refuser de lancer l'image sans un toucher.
@@ -132,16 +167,57 @@ function reopenIfNeeded() {
   else playSource();
 }
 
+let zoom = 1;       // demandé par le doigt
+let shownZoom = 1;  // affiché, il le rattrape en douceur
+
+function setZoom(value) {
+  zoom = Math.min(MAX_ZOOM, Math.max(1, value));
+  $('zoom').textContent = `${zoom.toFixed(1).replace('.', ',')}×`;
+  $('zoom').classList.toggle('visible', zoom > 1.05);
+}
+
+/** Zoom après un glissement vertical de `up` px vers le haut, en partant de `from`. */
+function zoomByDrag(from, up) {
+  const distance = Math.sign(up) * Math.max(0, Math.abs(up) - DRAG_THRESHOLD);
+  setZoom(from * 2 ** (distance / ZOOM_DOUBLE));
+}
+
+let newFrame = false;
+let lastFrameAt = 0;
+let lastDrawAt = 0;
+
+/** Signale chaque nouvelle image de la caméra : on dessine à son rythme, sans saccade. */
+function watchFrames() {
+  source.requestVideoFrameCallback?.(() => {
+    newFrame = true;
+    lastFrameAt = performance.now();
+    watchFrames();
+  });
+}
+
 /** Copie la caméra dans le canvas, recadrée en 9:16. La vidéo enregistre le canvas, pas la
  *  caméra : c'est ce qui permet de changer de caméra sans couper le fichier. */
 function draw() {
-  requestAnimationFrame(draw);
-  const w = source.videoWidth, h = source.videoHeight;
-  if (!videoTrack || !w || !h || source.readyState < 2) return;
   // Photo : l'image se fige dès l'appui, le temps de créer le fichier.
   if (state === 'takingPhoto' || state === 'reviewing') return;
 
-  const scale = Math.max(view.width / w, view.height / h);
+  const now = performance.now();
+  const cameraSilent = now - lastFrameAt > 100;
+  if (!newFrame && !(cameraSilent && now - lastDrawAt > 30)) return;
+  newFrame = false;
+  lastDrawAt = now;
+  if (state === 'recording') loudest = Math.max(loudest, microphoneLevel());
+
+  const w = source.videoWidth, h = source.videoHeight;
+  if (!videoTrack || !w || !h || source.readyState < 2) {
+    // Changement de caméra : on répète la dernière image, sinon la vidéo aurait un trou
+    // et l'aperçu saccaderait à cet endroit.
+    if (state === 'recording' || state === 'finishing') ctx.drawImage(view, 0, 0);
+    return;
+  }
+
+  shownZoom += (zoom - shownZoom) * 0.35;
+  const scale = Math.max(view.width / w, view.height / h) * shownZoom;
   const dw = w * scale, dh = h * scale;
   ctx.save();
   if (facing === 'user' && MIRROR_SELFIE) {
@@ -150,6 +226,39 @@ function draw() {
   }
   ctx.drawImage(source, (view.width - dw) / 2, (view.height - dh) / 2, dw, dh);
   ctx.restore();
+}
+
+let focusWarned = false;
+
+/** Fait le point à l'endroit touché, si le navigateur le permet. */
+async function focusAt(event) {
+  if (!videoTrack || (state !== 'idle' && state !== 'recording')) return;
+  const box = view.getBoundingClientRect();
+  const x = event.clientX - box.left, y = event.clientY - box.top;
+  const modes = videoTrack.getCapabilities?.().focusMode ?? [];
+  const mode = ['single-shot', 'continuous'].find((name) => modes.includes(name));
+  const supported = navigator.mediaDevices.getSupportedConstraints().pointsOfInterest;
+
+  if (!mode || !supported) {
+    // On ne montre pas un faux carré de focus : ce serait mentir.
+    if (!focusWarned) toast('Focus au toucher bloqué par Safari, il reste automatique', 3500);
+    focusWarned = true;
+    return;
+  }
+
+  const ring = $('focus');
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  ring.classList.remove('visible');
+  void ring.offsetWidth; // relance l'animation
+  ring.classList.add('visible');
+
+  const centered = (value) => 0.5 + (value - 0.5) / shownZoom;
+  let px = centered(x / box.width);
+  if (facing === 'user' && MIRROR_SELFIE) px = 1 - px;
+  await videoTrack.applyConstraints({
+    advanced: [{ pointsOfInterest: [{ x: px, y: centered(y / box.height) }], focusMode: mode }],
+  }).catch(() => {});
 }
 
 // --- Photo et vidéo -------------------------------------------------------
@@ -167,6 +276,8 @@ async function takePhoto() {
 
 let recorder = null;
 let wakeLock = null;
+let recordingSince = 0;
+let loudest = 0; // son le plus fort capté pendant la vidéo
 
 function recordingType() {
   return ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm']
@@ -176,9 +287,17 @@ function recordingType() {
 function startRecording() {
   if (state !== 'idle' || !videoTrack) return false;
 
-  const stream = view.captureStream(30);
+  const stream = view.captureStream();
   const canvasTrack = stream.getVideoTracks()[0];
-  if (audioTrack?.readyState === 'live') stream.addTrack(audioTrack);
+  const hasMicrophone = audioTrack?.readyState === 'live';
+  if (hasMicrophone) {
+    wakeAudio();
+    const routed = audio.context.state === 'running';
+    stream.addTrack(routed ? audio.output.stream.getAudioTracks()[0] : audioTrack);
+  } else {
+    toast('Micro bloqué : vidéo sans son', 3500);
+  }
+  loudest = 0;
 
   const chunks = [];
   try {
@@ -197,6 +316,7 @@ function startRecording() {
       resetShutter();
       const type = (recorder.mimeType || 'video/mp4').split(';')[0];
       showReview(chunks.length ? new Blob(chunks, { type }) : null, 'video');
+      if (hasMicrophone && loudest < 0.0005) toast('Le micro n’a capté aucun son', 3500);
     };
     recorder.start(1000);
   } catch {
@@ -206,6 +326,7 @@ function startRecording() {
   }
 
   state = 'recording';
+  recordingSince = performance.now();
   setRecordingLook(true);
   // Empêche la mise en veille pendant une longue vidéo verrouillée.
   navigator.wakeLock?.request('screen').then((lock) => {
@@ -218,7 +339,9 @@ function stopRecording() {
   if (state !== 'recording') return;
   state = 'finishing';
   setRecordingLook(false);
-  if (recorder.state !== 'inactive') recorder.stop();
+  // Arrêté trop tôt, l'enregistreur n'a encore rien écrit : on lui laisse une demi-seconde.
+  const wait = Math.max(0, MIN_RECORDING - (performance.now() - recordingSince));
+  setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); }, wait);
 }
 
 function setRecordingLook(on) {
@@ -250,15 +373,26 @@ function showReview(blob, kind) {
     clip.muted = false;
     clip.src = capture.url;
     clip.play().catch(() => {
+      // L'iPhone veut un toucher pour mettre le son : on lit en muet et on le propose.
       clip.muted = true;
+      $('unmute').hidden = false;
       clip.play().catch(() => {});
     });
   }
   review.hidden = false;
 }
 
+function unmute() {
+  clip.muted = false;
+  clip.currentTime = 0;
+  clip.play().catch(() => {});
+  $('unmute').hidden = true;
+}
+
 function closeReview() {
   review.hidden = true;
+  $('unmute').hidden = true;
+  setZoom(1);
   clip.pause();
   clip.removeAttribute('src');
   clip.load();
@@ -295,11 +429,11 @@ async function save() {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, duration = 2000) {
   $('toast').textContent = text;
   $('toast').classList.add('visible');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast').classList.remove('visible'), 2000);
+  toastTimer = setTimeout(() => $('toast').classList.remove('visible'), duration);
 }
 
 // --- Bouton ---------------------------------------------------------------
@@ -307,7 +441,9 @@ function toast(text) {
 /** idle | pressed | recording | locked (doigt encore posé) | free (doigt levé) */
 let press = 'idle';
 let pressPointer = null;
+let pressX = 0;
 let pressY = 0;
+let pressZoom = 1;
 let holdTimer;
 
 function resetShutter() {
@@ -322,7 +458,9 @@ shutter.addEventListener('pointerdown', (event) => {
   shutter.setPointerCapture(event.pointerId);
   if (press !== 'idle') return;
   press = 'pressed';
+  pressX = event.clientX;
   pressY = event.clientY;
+  pressZoom = zoom;
   holdTimer = setTimeout(() => {
     if (startRecording()) press = 'recording'; else resetShutter();
   }, HOLD_DELAY);
@@ -330,9 +468,13 @@ shutter.addEventListener('pointerdown', (event) => {
 
 shutter.addEventListener('pointermove', (event) => {
   if (event.pointerId !== pressPointer || press !== 'recording') return;
-  if (pressY - event.clientY < LOCK_DISTANCE) return;
-  press = 'locked';
-  stage.classList.add('locked');
+  const right = event.clientX - pressX, up = pressY - event.clientY;
+  if (right >= LOCK_DISTANCE && right > Math.abs(up) * 0.6) {
+    press = 'locked';
+    stage.classList.add('locked');
+  } else if (Math.abs(up) > Math.abs(right)) {
+    zoomByDrag(pressZoom, up);
+  }
 });
 
 function releaseShutter(event) {
@@ -350,18 +492,45 @@ function releaseShutter(event) {
 shutter.addEventListener('pointerup', releaseShutter);
 shutter.addEventListener('pointercancel', releaseShutter);
 
-// --- Double-tap -----------------------------------------------------------
+// --- Écran : toucher = focus, double-tap = caméra, glisser = zoom ----------
 
+let drag = null; // { id, y, zoom, moved }
 let lastTap = { time: -Infinity, x: 0, y: 0 };
+
+view.addEventListener('pointerdown', (event) => {
+  drag ??= { id: event.pointerId, x: event.clientX, y: event.clientY, zoom, moved: false };
+});
+
+view.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== drag?.id) return;
+  const up = drag.y - event.clientY;
+  if (Math.hypot(event.clientX - drag.x, up) > DRAG_THRESHOLD) drag.moved = true;
+  if (drag.moved && (state === 'idle' || state === 'recording')) zoomByDrag(drag.zoom, up);
+});
+
+view.addEventListener('pointercancel', (event) => {
+  if (event.pointerId === drag?.id) drag = null;
+});
+
 view.addEventListener('pointerup', (event) => {
+  if (event.pointerId !== drag?.id) return;
+  const { moved } = drag;
+  drag = null;
+  if (moved) return;
+
   const near = Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 60;
   if (near && event.timeStamp - lastTap.time < DOUBLE_TAP_DELAY) {
     lastTap.time = -Infinity;
+    clearTimeout(focusTimer);
     switchCamera();
   } else {
     lastTap = { time: event.timeStamp, x: event.clientX, y: event.clientY };
+    // Attend de savoir si c'est un double-tap.
+    focusTimer = setTimeout(() => focusAt(event), DOUBLE_TAP_DELAY);
   }
 });
+
+let focusTimer;
 
 // Bloque le zoom, la loupe et le menu de Safari sur la caméra et le bouton.
 for (const element of [view, shutter]) {
@@ -376,12 +545,16 @@ $('retry').addEventListener('click', retry);
 source.addEventListener('playing', () => { $('message').hidden = true; });
 $('discard').addEventListener('click', () => { if (!saving) closeReview(); });
 $('save').addEventListener('click', save);
+$('unmute').addEventListener('click', unmute);
+document.addEventListener('pointerdown', wakeAudio, true);
+document.addEventListener('pointerup', wakeAudio, true);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (press === 'pressed') resetShutter();
     stopRecording();
   } else {
+    wakeAudio();
     reopenIfNeeded();
     if (state === 'reviewing' && !clip.hidden) clip.play().catch(() => {});
   }
@@ -390,5 +563,14 @@ document.addEventListener('visibilitychange', () => {
 // Permet d'ouvrir l'app sans réseau.
 navigator.serviceWorker?.register('sw.js').catch(() => {});
 
-requestAnimationFrame(draw);
+function drawLoop() {
+  draw();
+  requestAnimationFrame(drawLoop);
+}
+
+watchFrames();
+drawLoop();
+// Le navigateur peut suspendre requestAnimationFrame pendant un changement de caméra :
+// ce minuteur prend le relais pour que la vidéo n'ait jamais de trou.
+setInterval(() => { if (performance.now() - lastDrawAt > 45) draw(); }, 16);
 start();

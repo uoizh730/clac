@@ -19,6 +19,9 @@
   <video id="source" playsinline muted autoplay aria-hidden="true"></video>
   <canvas id="view" width="1080" height="1920"></canvas>
 
+  <span id="zoom" aria-hidden="true"></span>
+  <span id="focus" aria-hidden="true"></span>
+
   <svg id="lock" viewBox="0 0 24 24" aria-hidden="true">
     <rect x="5" y="11" width="14" height="10" rx="2.5"/>
     <path id="shackle" d="M8 11V7a4 4 0 0 1 8 0v4"/>
@@ -37,6 +40,7 @@
     <button id="discard" aria-label="Supprimer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
+    <button id="unmute" class="pill" hidden>Mettre le son</button>
     <button id="save" class="pill">Enregistrer</button>
   </section>
 

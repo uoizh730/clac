@@ -67,10 +67,10 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
 #lock {
   position: absolute;
   left: 50%;
-  bottom: 146px;
+  bottom: 59px;
   width: 30px;
   height: 30px;
-  margin-left: -15px;
+  margin-left: 95px;
   fill: none;
   stroke: #fff;
   stroke-width: 2;
@@ -85,6 +85,39 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
 #shackle { stroke-dasharray: 16 40; }
 .recording #lock { opacity: 1; }
 .locked #shackle { stroke-dasharray: none; }
+
+#zoom {
+  position: absolute;
+  left: 50%;
+  bottom: 150px;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / .45);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity .2s;
+  pointer-events: none;
+}
+#zoom.visible { opacity: 1; }
+
+#focus {
+  position: absolute;
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 -38px;
+  border: 1.5px solid #ffd60a;
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+}
+#focus.visible { animation: focus 1.2s ease-out; }
+@keyframes focus {
+  0% { opacity: 1; transform: scale(1.5); }
+  25%, 75% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
 
 #message {
   position: absolute;
@@ -101,6 +134,7 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
 #message-detail { font-size: 12px; font-weight: 400; color: #999; }
 
 .pill { padding: 14px 28px; border-radius: 999px; background: #fff; color: #000; }
+#unmute { position: absolute; left: 50%; bottom: 100px; transform: translateX(-50%); background: rgb(0 0 0 / .6); color: #fff; white-space: nowrap; }
 #save { position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); }
 #discard {
   position: absolute;
