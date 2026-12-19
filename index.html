@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Clac</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Clac">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+  <video id="source" playsinline muted autoplay aria-hidden="true"></video>
+  <canvas id="view" width="1080" height="1920"></canvas>
+
+  <svg id="lock" viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="5" y="11" width="14" height="10" rx="2.5"/>
+    <path id="shackle" d="M8 11V7a4 4 0 0 1 8 0v4"/>
+  </svg>
+  <button id="shutter" aria-label="Prendre une photo, ou maintenir pour filmer"><span id="core"></span></button>
+
+  <section id="message" hidden>
+    <p id="message-text"></p>
+    <button id="retry" class="pill">Activer la caméra</button>
+  </section>
+
+  <section id="review" hidden>
+    <img id="photo" alt="Photo prise" hidden>
+    <video id="clip" playsinline loop hidden></video>
+    <button id="discard" aria-label="Supprimer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <button id="save" class="pill">Enregistrer</button>
+  </section>
+
+  <p id="toast" role="status"></p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
