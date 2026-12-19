@@ -73,10 +73,41 @@ async function openCamera(mode) {
 
 // Le micro passe par une sortie audio fixe. La vidéo enregistre cette sortie : on peut donc
 // changer de micro en filmant sans couper ni décaler le son.
-// Son brut, comme Dictaphone : aucun filtre de l'iPhone sur le bruit, l'écho ou le volume.
+// Son brut, comme Dictaphone : aucun filtre de l'iPhone sur le bruit ou l'écho.
 const RAW_MICROPHONE = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 let rawMicrophoneWorks = true;
-const microphoneConstraints = () => (rawMicrophoneWorks ? RAW_MICROPHONE : true);
+let phoneMicrophoneId = null;
+let microphoneOpening = false;
+
+function microphoneConstraints() {
+  const device = phoneMicrophoneId ? { deviceId: { ideal: phoneMicrophoneId } } : {};
+  return { ...device, ...(rawMicrophoneWorks ? RAW_MICROPHONE : {}) };
+}
+
+/** Ouvre le micro seul, sans toucher à la caméra. */
+async function openMicrophone() {
+  if (microphoneOpening) return;
+  microphoneOpening = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: microphoneConstraints() });
+    const track = stream.getAudioTracks()[0];
+    if (document.hidden || state === 'reviewing') track.stop(); else connectMicrophone(track);
+  } catch {
+  } finally {
+    microphoneOpening = false;
+  }
+}
+
+/** Toujours le micro du téléphone, même si des écouteurs Bluetooth sont connectés. */
+async function preferPhoneMicrophone(track) {
+  const isPhone = (label) => /iphone|ipad/i.test(label);
+  if (isPhone(track.label)) return;
+  const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  const phone = devices.find((device) => device.kind === 'audioinput' && isPhone(device.label));
+  if (!phone || phone.deviceId === phoneMicrophoneId || audioTrack !== track) return;
+  phoneMicrophoneId = phone.deviceId;
+  await openMicrophone();
+}
 
 /** Un vrai micro capte toujours un peu de bruit. Si le son brut reste à zéro pile, c'est que
  *  l'iPhone ne le fournit pas : on repasse au micro filtré plutôt que de filmer en muet. */
@@ -91,22 +122,47 @@ async function checkRawMicrophone(track) {
     silentChecks += 1;
   }
   rawMicrophoneWorks = false;
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const filtered = stream.getAudioTracks()[0];
-    if (document.hidden) filtered.stop(); else connectMicrophone(filtered);
-  } catch {}
+  await openMicrophone();
 }
 
-let audio = null; // { context, output, meter, samples, input }
+// Sans ses filtres, l'iPhone livre un son très faible : on remonte le volume nous-mêmes.
+// On ne touche qu'au volume, lentement, et le bruit de fond seul ne le fait pas monter.
+const VOICE_LEVEL = 0.5;   // niveau visé pour une voix
+const SOUND_FLOOR = 0.01;  // en dessous, c'est du bruit de fond
+const MAX_GAIN = 12;
+let gain = 4;
+
+function adjustGain() {
+  if (!audioTrack || audio?.context.state !== 'running') return;
+  const peak = microphoneLevel();
+  if (!rawMicrophoneWorks) gain = 1;
+  else if (peak * gain > 0.9) gain = Math.max(1, 0.8 / peak);
+  else if (peak > SOUND_FLOOR && peak * gain < VOICE_LEVEL) {
+    gain = Math.min(MAX_GAIN, VOICE_LEVEL / peak, gain * 1.06);
+  }
+  audio.volume.gain.setTargetAtTime(gain, audio.context.currentTime, 0.05);
+}
+setInterval(adjustGain, 100);
+
+let audio = null; // { context, meter, volume, output, samples, input }
 
 function connectMicrophone(track) {
   if (!audio) {
     const context = new AudioContext();
     const meter = context.createAnalyser();
     const output = context.createMediaStreamDestination();
-    meter.connect(output);
-    audio = { context, meter, output, samples: new Float32Array(meter.fftSize), input: null };
+    meter.fftSize = 8192;
+    const volume = context.createGain();
+    volume.gain.value = gain;
+    // Évite que ça sature quand un bruit fort arrive d'un coup.
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.1;
+    meter.connect(volume).connect(limiter).connect(output);
+    audio = { context, meter, volume, output, samples: new Float32Array(meter.fftSize), input: null };
   }
   audio.input?.disconnect();
   if (audioTrack !== track) audioTrack?.stop();
@@ -115,11 +171,12 @@ function connectMicrophone(track) {
   audio.input.connect(audio.meter);
   wakeAudio();
   checkRawMicrophone(track);
+  preferPhoneMicrophone(track);
 }
 
 /** L'iPhone met l'audio en pause au lancement ou après un appel : chaque toucher le relance. */
 function wakeAudio() {
-  if (audioTrack && audio.context.state !== 'running') audio.context.resume().catch(() => {});
+  if (audio && !document.hidden && state !== 'reviewing' && audio.context.state !== 'running') audio.context.resume().catch(() => {});
 }
 
 function microphoneLevel() {
@@ -193,16 +250,20 @@ async function switchCamera() {
   }
 }
 
-/** Coupe caméra et micro quand on quitte l'app : l'iPhone n'affiche plus qu'ils sont utilisés. */
-function releaseDevices() {
-  videoTrack?.stop();
-  videoTrack = null;
-  source.srcObject = null;
+function releaseMicrophone() {
   audioTrack?.stop();
   audioTrack = null;
   audio?.input?.disconnect();
   if (audio) audio.input = null;
   audio?.context.suspend().catch(() => {});
+}
+
+/** Coupe caméra et micro quand on quitte l'app : l'iPhone n'affiche plus qu'ils sont utilisés. */
+function releaseDevices() {
+  videoTrack?.stop();
+  videoTrack = null;
+  source.srcObject = null;
+  releaseMicrophone();
 }
 
 function reopenIfNeeded() {
@@ -335,10 +396,10 @@ function startRecording() {
 
   const stream = view.captureStream();
   const canvasTrack = stream.getVideoTracks()[0];
-  const hasMicrophone = audioTrack?.readyState === 'live';
+  const hasMicrophone = audioTrack?.readyState === 'live' || microphoneOpening;
   if (hasMicrophone) {
     wakeAudio();
-    const routed = audio.context.state === 'running';
+    const routed = !audioTrack || audio.context.state === 'running';
     stream.addTrack(routed ? audio.output.stream.getAudioTracks()[0] : audioTrack);
   } else {
     toast('Micro bloqué : vidéo sans son', 3500);
@@ -413,6 +474,8 @@ function showReview(blob, kind) {
   const file = new File([blob], `snoop-${Date.now()}.${extension}`, { type: blob.type });
   capture = { file, url: URL.createObjectURL(file) };
   state = 'reviewing';
+  // Micro coupé pendant l'aperçu : sinon l'iPhone lit le son tout bas, comme en appel.
+  releaseMicrophone();
 
   photo.hidden = kind !== 'photo';
   clip.hidden = kind !== 'video';
@@ -450,6 +513,10 @@ function closeReview() {
   capture = null;
   state = 'idle';
   reopenIfNeeded();
+  if (videoTrack?.readyState === 'live' && audio) {
+    openMicrophone();
+    wakeAudio();
+  }
 }
 
 let saving = false;
