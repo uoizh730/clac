@@ -292,7 +292,10 @@ for (const type of ['pointerup', 'pointercancel']) {
     traySwipe = null;
     if (type === 'pointercancel') layoutTray();
     else if (Math.abs(moved) > 30) slideFilter(moved);
-    else if (touched >= 0) chooseFilter(touched);
+    else if (touched >= 0) {
+      chooseFilter(touched);
+      airTapped();
+    }
     else layoutTray();
   });
 }

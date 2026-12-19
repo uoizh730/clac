@@ -1,6 +1,6 @@
 'use strict';
-// Dessin 3D accroché à la pièce. Les capteurs du téléphone disent où il regarde : chaque trait est gardé
-// comme une suite de points autour de soi, et redessiné là où il doit être quand la caméra tourne.
+// Dessin 3D accroché à la pièce. Les capteurs du téléphone disent où il regarde, et l'image de la caméra dit
+// où il est (tracker.js) : chaque trait est une suite de points dans la pièce, dont on peut faire le tour.
 
 const AIR_COLORS = ['#ff3b30', '#ff9500', '#ffd60a', '#34c759', '#00c7ff', '#0a60ff', '#af52de', '#ff5fa2', '#ffffff', '#111111'];
 const AIR_SIZES = [0.014, 0.03, 0.06]; // en mètres, pour un dessin à un mètre
@@ -12,7 +12,7 @@ let airStroke = null; // trait en cours
 let airFinger = null; // position du doigt, en pixels de l'image
 let airOn = false;    // capteurs reçus
 let airBrush = { color: AIR_COLORS[0], size: 1, brush: 0 };
-let airTurns = [];    // { time, m } : orientation du téléphone au fil du temps
+let airTurns = [];    // { time, m } : orientation du téléphone au fil du temps, d'après les capteurs
 
 // --- Orientation ------------------------------------------------------------
 
@@ -70,7 +70,8 @@ const forward = () => (facing === 'environment' ? -1 : 1);
 
 function tuneLens(paint, now) {
   if (lastLook && now - lastLook.time < 110) return;
-  if (lenses[facing].pairs > 150) return; // réglé : plus rien à calculer
+  // Réglé, ou le déplacement est suivi avec ce réglage : on n'y touche plus.
+  if (lenses[facing].pairs > 150 || (walk.ready && facing === 'environment')) return;
   eye ??= Object.assign(document.createElement('canvas'), { width: EYE_W, height: EYE_H })
     .getContext('2d', { alpha: false, willReadFrequently: true });
   eye.imageSmoothingQuality = 'high';
@@ -133,30 +134,142 @@ function tuneLens(paint, now) {
   lens.lag += (LAGS[Math.floor(best / FOCALS.length)] - lens.lag) * 0.15;
 }
 
+// --- Déplacement dans la pièce ----------------------------------------------
+
+const NO_TURN = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+// `at`, `speed` : où est le téléphone (distance 1 = celle du dessin) et sa vitesse par ms, à l'instant `time`.
+// `fix` : petite correction des capteurs d'après l'image. `shift` : évite un saut quand le suivi (re)commence.
+let walk = { at: [0, 0, 0], speed: [0, 0, 0], time: 0, fix: NO_TURN, shift: [0, 0, 0], ready: false, lost: 0 };
+let guide = null;       // Worker, ou false s'il ne marche pas : le dessin suit alors seulement les rotations
+let guideAsked = 0;     // images sans réponse
+let guideSince = 0;
+const SHRINK = [[720, 1280], [360, 640], [180, 320]];
+const shrunk = [];
+
+const product = (a, b) => a.map((_, i) => {
+  const row = i - i % 3, column = i % 3;
+  return a[row] * b[column] + a[row + 1] * b[column + 3] + a[row + 2] * b[column + 6];
+});
+
+/** Rapproche la correction `from` de `to`, en gardant une vraie rotation. */
+function blendTurn(from, to, part) {
+  const m = from.map((value, i) => value + (to[i] - value) * part);
+  const unit = (v) => { const size = Math.hypot(...v); return v.map((value) => value / size); };
+  const x = unit(m.slice(0, 3)), along = x[0] * m[3] + x[1] * m[4] + x[2] * m[5];
+  const y = unit([m[3] - along * x[0], m[4] - along * x[1], m[5] - along * x[2]]);
+  return [...x, ...y, x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+}
+
+function openGuide() {
+  try {
+    guide = new Worker('tracker.js');
+  } catch {
+    guide = false;
+    return;
+  }
+  guideAsked = 0;
+  guideSince = performance.now();
+  guide.onerror = () => { guide = false; walk.ready = false; walk.speed = [0, 0, 0]; };
+  guide.onmessage = ({ data }) => {
+    guideAsked = 0;
+    if (!data.error) onWalk(data);
+  };
+}
+
+function onWalk({ p, fix, now, ready, found }) {
+  if (!ready) return;
+  if (!walk.ready) {
+    // Le suivi commence : le dessin reste exactement où on le voit.
+    walk.shift = walk.at.map((value, i) => value - p[i]);
+    Object.assign(walk, { ready: true, lost: 0, time: now, speed: [0, 0, 0], since: now });
+    return;
+  }
+  // Si l'image contredit les capteurs dès le début, la pièce a été mal comprise : on recommence.
+  if (now - walk.since < 4000 && fix[0] + fix[4] + fix[8] < 1 + 2 * Math.cos(0.08)) {
+    restartGuide();
+    return;
+  }
+  if (!found) {
+    walk.speed = [0, 0, 0];
+    walk.lost += 1;
+    // Plus rien de connu à l'image : on réapprend la pièce d'ici.
+    if (walk.lost > (airStrokes.length ? 120 : 45)) restartGuide();
+    return;
+  }
+  walk.lost = 0;
+  const wait = Math.max(1, now - walk.time), seen = p.map((value, i) => value + walk.shift[i]);
+  const gap = seen.map((value, i) => value - walk.at[i] - walk.speed[i] * Math.min(wait, 150));
+  walk.at = seen.map((value, i) => value - gap[i] * 0.35);
+  walk.speed = wait > 250 ? [0, 0, 0] : walk.speed.map((value, i) => value + gap[i] * 0.3 / wait);
+  walk.fix = blendTurn(walk.fix, fix, 0.35);
+  walk.time = now;
+}
+
+function restartGuide() {
+  guide?.postMessage?.({ restart: true });
+  guideSince = performance.now();
+  Object.assign(walk, { ready: false, lost: 0, speed: [0, 0, 0] });
+}
+
+/** Envoie une petite image au suivi, sans attendre la réponse. */
+function watchRoom(paint, now) {
+  if (facing !== 'environment' || guide === false || typeof createImageBitmap === 'undefined') return;
+  if (!guide) openGuide();
+  if (!guide) return;
+  if (guideAsked) {
+    guideAsked += 1;
+    if (guideAsked > 150) { // ne répond plus : on en relance un
+      guide.terminate();
+      guide = null;
+      Object.assign(walk, { ready: false, lost: 0, speed: [0, 0, 0] });
+    }
+    return;
+  }
+  const lens = lenses.environment, gyro = turnAt(now - lens.lag);
+  if (!gyro) return;
+  guideAsked = 1;
+  // Réduite par moitiés : chaque pixel est une vraie moyenne, sans scintillement.
+  SHRINK.forEach(([w, h], i) => {
+    shrunk[i] ??= makeSender(w, h);
+    if (i) shrunk[i].c.drawImage(shrunk[i - 1].canvas, 0, 0, w, h); else paint(shrunk[0].c, w, h, 1);
+  });
+  const { canvas } = shrunk[2], to = guide;
+  const send = (image) => to.postMessage({
+    image, gyro, F: lens.focal * 320, now, tuned: lens.pairs >= 12 || now - guideSince > 4000 }, [image]);
+  if (canvas.transferToImageBitmap) send(canvas.transferToImageBitmap());
+  else createImageBitmap(canvas).then(send, () => { guideAsked = 0; });
+}
+
+/** Où est le téléphone et où il regarde, au moment de l'image affichée. */
+function currentPose() {
+  const now = performance.now(), m = turnAt(now - lenses[facing].lag);
+  const wait = facing === 'environment' && walk.ready ? Math.min(120, Math.max(0, now - walk.time)) : 0;
+  return { m: product(walk.fix, m), at: walk.at.map((value, i) => value + walk.speed[i] * wait) };
+}
+
 // --- Du doigt à la pièce, et de la pièce à l'écran --------------------------
 
-function pointInRoom(m, x, y, zoomed) {
+function pointInRoom({ m, at }, x, y, zoomed) {
   const f = lenses[facing].focal * 1920 * zoomed;
   const ray = [(x - 540) / f, (960 - y) / f, forward()];
   const length = Math.hypot(...ray);
-  return toRoom(m, ray.map((value) => value / length));
+  return toRoom(m, ray.map((value) => value / length)).map((value, i) => value + at[i]);
 }
 
-function onScreen(m, point, zoomed) {
-  const [x, y, z] = toPhone(m, point), depth = z * forward();
+function onScreen({ m, at }, point, zoomed) {
+  const [x, y, z] = toPhone(m, [point[0] - at[0], point[1] - at[1], point[2] - at[2]]), depth = z * forward();
   if (depth < 0.08) return null; // derrière nous
   const f = lenses[facing].focal * 1920 * zoomed;
-  return { x: 540 + x / depth * f, y: 960 - y / depth * f };
+  return { x: 540 + x / depth * f, y: 960 - y / depth * f, depth };
 }
 
-function addAirPoint(m, zoomed) {
-  const point = pointInRoom(m, airFinger.x, airFinger.y, zoomed), last = airStroke.points.at(-1);
+function addAirPoint(pose, zoomed) {
+  const point = pointInRoom(pose, airFinger.x, airFinger.y, zoomed), last = airStroke.points.at(-1);
   if (last && Math.hypot(point[0] - last[0], point[1] - last[1], point[2] - last[2]) < 0.008) return;
   airStroke.points.push(point);
 }
 
 const airReady = () => CAMERA_FILTERS[cameraFilter].id === 'air' && airOn && (state === 'idle' || state === 'recording');
-const currentTurn = () => turnAt(performance.now() - lenses[facing].lag);
 
 /** Le doigt glisse sur l'image : renvoie vrai si ça dessine. */
 function airMove(event, start) {
@@ -169,18 +282,18 @@ function airMove(event, start) {
     x: 540 + (x - box.left - box.width / 2) / scale,
     y: 960 + (y - box.top - box.height / 2) / scale,
   });
-  const m = currentTurn();
+  const pose = currentPose();
   if (!airStroke) {
     const { color, size, brush } = airBrush;
     airStroke = { color, size: AIR_SIZES[size], brush: AIR_BRUSHES[brush], points: [] };
     airStrokes.push(airStroke);
     airFinger = place(start.x, start.y);
-    addAirPoint(m, shownZoom);
+    addAirPoint(pose, shownZoom);
     showAirTools();
   }
   for (const one of event.getCoalescedEvents?.().concat(event) ?? [event]) {
     airFinger = place(one.clientX, one.clientY);
-    addAirPoint(m, shownZoom);
+    addAirPoint(pose, shownZoom);
   }
   return true;
 }
@@ -210,24 +323,47 @@ function tracePath(c, runs, dx, dy) {
   }
 }
 
-function paintAirStroke(c, m, zoomed, { color, size, brush, points }) {
-  const width = size * lenses[facing].focal * 1920 * zoomed;
+/** Coupe un trait en morceaux d'épaisseur presque égale : plus gros de près, plus fin de loin. */
+function splitByWidth(runs, widthAt) {
+  const pieces = [];
+  for (const run of runs) {
+    let piece = null;
+    run.forEach((at, i) => {
+      const width = widthAt(at);
+      if (!piece || Math.abs(width / piece.width - 1) > 0.07) pieces.push(piece = { width, run: i ? [run[i - 1]] : [] });
+      piece.run.push(at);
+    });
+  }
+  return pieces;
+}
+
+function paintAirStroke(c, pose, zoomed, { color, size, brush, points }) {
+  const unit = size * lenses[facing].focal * 1920 * zoomed;
+  const widthAt = ({ depth }) => Math.min(900, unit / depth);
   const runs = [];
-  let run = null;
+  let run = null, depths = 0, count = 0;
   for (const point of points) {
-    const at = onScreen(m, point, zoomed);
+    const at = onScreen(pose, point, zoomed);
     if (!at) { run = null; continue; }
     if (!run) runs.push(run = []);
     run.push(at);
+    depths += at.depth;
+    count += 1;
   }
+  if (!count) return;
+  const width = widthAt({ depth: depths / count });
   if (!runs.some((one) => one.some(({ x, y }) => x > -width && x < 1080 + width && y > -width && y < 1920 + width))) return;
 
+  const pieces = brush === 'beads' ? [] : splitByWidth(runs, widthAt);
   const line = (stroke, scale, shift = 0, alpha = 1) => {
     c.globalAlpha = alpha;
     c.strokeStyle = stroke;
-    c.lineWidth = width * scale;
-    tracePath(c, runs, -width * shift, -width * shift * 1.15);
-    c.stroke();
+    // Transparent : d'un seul tenant, sinon les raccords se verraient.
+    for (const part of alpha < 1 ? [{ width, runs }] : pieces) {
+      c.lineWidth = part.width * scale;
+      tracePath(c, part.runs ?? [part.run], -part.width * shift, -part.width * shift * 1.15);
+      c.stroke();
+    }
   };
   c.save();
   c.lineCap = c.lineJoin = 'round';
@@ -245,11 +381,10 @@ function paintAirStroke(c, m, zoomed, { color, size, brush, points }) {
     line(color, 1.2, 0, 0.6);
     line(mixColor(color, '#ffffff', 0.8), 0.5);
   } else {
-    const radius = width * 0.62;
     for (const one of runs) {
       let left = 0;
       one.forEach((at, i) => {
-        const from = one[i - 1] ?? at, gap = Math.hypot(at.x - from.x, at.y - from.y);
+        const radius = widthAt(at) * 0.62, from = one[i - 1] ?? at, gap = Math.hypot(at.x - from.x, at.y - from.y);
         for (; left <= gap; left += radius * 1.9) {
           const part = gap ? left / gap : 0;
           paintBead(c, from.x + (at.x - from.x) * part, from.y + (at.y - from.y) * part, radius, color);
@@ -277,10 +412,18 @@ function paintAir(c, zoomed, paint) {
   if (!airOn) return;
   const now = performance.now();
   tuneLens(paint, now);
-  const m = currentTurn();
+  watchRoom(paint, now);
+  const pose = currentPose();
   // Doigt posé sans bouger : c'est le téléphone qui dessine en se déplaçant.
-  if (airStroke) addAirPoint(m, zoomed);
-  for (const stroke of airStrokes) if (stroke.points.length > 1) paintAirStroke(c, m, zoomed, stroke);
+  if (airStroke) addAirPoint(pose, zoomed);
+  // Les traits les plus loin d'abord : ceux de devant passent dessus quand on tourne autour.
+  const far = ({ points }) => {
+    const middle = points[points.length >> 1];
+    return Math.hypot(middle[0] - pose.at[0], middle[1] - pose.at[1], middle[2] - pose.at[2]);
+  };
+  const ordered = airStrokes.filter(({ points }) => points.length > 1).map((stroke, i) => ({ stroke, i, far: far(stroke) }))
+    .sort((a, b) => (Math.abs(a.far - b.far) > 0.03 ? b.far - a.far : a.i - b.i));
+  for (const { stroke } of ordered) paintAirStroke(c, pose, zoomed, stroke);
   showFilterStatus(airStrokes.length ? '' : 'Dessine avec ton doigt');
 }
 
@@ -312,7 +455,7 @@ function leaveAir() {
 }
 
 // L'iPhone ne donne les capteurs qu'après un vrai toucher sur un bouton.
-airElement('air-start').addEventListener('click', async () => {
+async function allowTurns() {
   const answer = await DeviceOrientationEvent.requestPermission().catch(() => 'denied');
   if (answer === 'granted') {
     airAllowed = true;
@@ -320,7 +463,13 @@ airElement('air-start').addEventListener('click', async () => {
   } else {
     toast('Mouvement refusé : ferme Snoop, rouvre-la et choisis « Autoriser »', 4500);
   }
-});
+}
+airElement('air-start').addEventListener('click', allowTurns);
+
+/** Toucher le rond du dessin 3D suffit : pas besoin de passer en plus par le bouton. */
+function airTapped() {
+  if (CAMERA_FILTERS[cameraFilter].id === 'air' && !airAllowed) allowTurns();
+}
 
 const airColorButtons = AIR_COLORS.map((color) => {
   const button = document.createElement('button');
