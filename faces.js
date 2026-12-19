@@ -7,7 +7,7 @@ const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmar
 const FINDER_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/'
   + 'blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
 
-// Pour ajouter un filtre : une entrée ici, et son rendu dans paintCameraFilter.
+// Pour ajouter un filtre : une entrée dans EXTRA_FILTERS (filters.js).
 const CAMERA_FILTERS = [
   { id: 'none', name: 'Sans filtre', icon: '<path d="M5 19L19 5"/><circle cx="12" cy="12" r="9"/>' },
   {
@@ -15,7 +15,10 @@ const CAMERA_FILTERS = [
     name: 'No face',
     icon: '<circle cx="12" cy="12" r="11" stroke-dasharray="2.6 2.16"/>'
       + '<text x="12" y="11">NO</text><text x="12" y="17.4">FACE</text>',
+    load: () => loadFaceDetector(),
+    paint: (c, zoomed, paint) => paintNoFace(c, zoomed, paint),
   },
+  ...EXTRA_FILTERS,
 ];
 let cameraFilter = 0;
 
@@ -25,9 +28,10 @@ const FACE_HOLD = 1200; // ms : un visage perdu de vue un instant reste caché
 // De combien le flou dépasse le contour mesuré, vers le front, le menton et les oreilles.
 const COVER_TOP = 0.3, COVER_CHIN = 0.12, COVER_SIDES = 0.22;
 // Ovale de secours, par rapport au carré que donne le détecteur.
-const OVAL_WIDTH = 1.25, OVAL_HEIGHT = 1.6, OVAL_MIDDLE = 0.4;let faceDetector = null;
+const OVAL_WIDTH = 1.25, OVAL_HEIGHT = 1.6, OVAL_MIDDLE = 0.4;
+let faceDetector = null;
 let faceLoading = null;
-let faces = [];        // { points, x, y, w, h, vx, vy, seen } en pixels de l'image sans zoom
+let faces = [];        // { points, anchor, x, y, w, h, vx, vy, seen } en pixels de l'image sans zoom
 let faceScan = 0;
 let faceTurn = 0;
 let faceCost = 0;      // ms par recherche, en moyenne
@@ -97,6 +101,16 @@ function toFace(points) {
   return { points, x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
 }
 
+/** Où poser un objet : milieu des yeux, inclinaison, largeur de la tête, front (en % de la largeur), rotation. */
+function faceAnchor(points) {
+  const left = points[33], right = points[263], brow = points[10], chin = points[152];
+  const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const x = (left.x + right.x) / 2, y = (left.y + right.y) / 2;
+  const w = Math.max(gap(points[234], points[454]), gap(brow, chin) * 0.78);
+  const a = gap(points[234], points[168]), b = gap(points[454], points[168]);
+  return { x, y, w, angle: Math.atan2(chin.x - brow.x, chin.y - brow.y) * -1, top: gap({ x, y }, brow) / w * 100, turn: (a - b) / (a + b) };
+}
+
 /** Contours précis des visages : de la racine des cheveux au menton et d'une oreille à l'autre. */
 function outlinesIn(zone, image) {
   const [left, top, width, height] = zone, unit = 1080 / probe.width;
@@ -107,12 +121,13 @@ function outlinesIn(zone, image) {
     const half = Math.hypot(brow.x - chin.x, brow.y - chin.y) / 2 || 1;
     const ux = (brow.x - chin.x) / 2 / half, uy = (brow.y - chin.y) / 2 / half; // vers le haut de la tête
     // Les points s'arrêtent sous les cheveux et avant les oreilles : on déborde un peu partout, surtout en haut.
-    return toFace(wrapPoints(points.map(({ x, y }) => {
+    const outline = toFace(wrapPoints(points.map(({ x, y }) => {
       const up = (x - cx) * ux + (y - cy) * uy, across = (y - cy) * ux - (x - cx) * uy;
       const newUp = up > 0 ? up * (1 + COVER_TOP) : up * (1 + COVER_CHIN);
       const newAcross = across * (1 + COVER_SIDES);
       return { x: cx + newUp * ux - newAcross * uy, y: cy + newUp * uy + newAcross * ux };
     })));
+    return { ...outline, anchor: faceAnchor(points) };
   }).filter(({ w, h }) => w > 20 && h / w > 0.6 && h / w < 3.2);
 }
 
@@ -148,13 +163,25 @@ function lookCloser(face, confidence) {
     ?? ovalsIn(zone, image, confidence).find((other) => isSameFace(other, face));
 }
 
+/** Suit l'ancien repère en douceur : sans ça, un chapeau tremblerait. */
+function moveAnchor(known, found) {
+  const before = known.anchor, after = found.anchor;
+  if (!before) return after;
+  if (!after) {
+    return { ...before, x: before.x + found.x + found.w / 2 - known.x - known.w / 2, y: before.y + found.y + found.h / 2 - known.y - known.h / 2 };
+  }
+  const part = Math.min(1, 0.3 + Math.hypot(after.x - before.x, after.y - before.y) / before.w * 12);
+  return Object.fromEntries(Object.entries(after).map(([key, value]) => [key, before[key] + (value - before[key]) * part]));
+}
+
 function moveFace(known, found, now) {
+  const anchor = moveAnchor(known, found);
   const elapsed = now - known.seen;
   if (elapsed > 0) {
     known.vx = (found.x + found.w / 2 - known.x - known.w / 2) / elapsed;
     known.vy = (found.y + found.h / 2 - known.y - known.h / 2) / elapsed;
   }
-  Object.assign(known, found, { seen: now });
+  Object.assign(known, found, { anchor, seen: now });
 }
 
 // Morceaux de l'image fouillés à tour de rôle : un grand pour les visages proches,
@@ -259,7 +286,11 @@ function paintNoFace(c, zoomed, paint) {
 }
 /** Appelé sur chaque image, avant qu'elle soit affichée ou enregistrée. */
 function paintCameraFilter(c, zoomed, paint) {
-  if (CAMERA_FILTERS[cameraFilter].id === 'noface') paintNoFace(c, zoomed, paint);
+  try {
+    CAMERA_FILTERS[cameraFilter].paint?.(c, zoomed, paint);
+  } catch (error) {
+    console.error(error); // un filtre en panne ne doit pas arrêter la caméra
+  }
 }
 
 // --- Ronds à côté du bouton -------------------------------------------------
@@ -293,24 +324,28 @@ function toggleTray() {
 function chooseFilter(index) {
   const next = Math.min(CAMERA_FILTERS.length - 1, Math.max(0, index));
   if (next !== cameraFilter) {
+    CAMERA_FILTERS[cameraFilter].leave?.();
     cameraFilter = next;
     faces = [];
     showFilterStatus('');
     toast(CAMERA_FILTERS[next].name, 1000);
-    if (CAMERA_FILTERS[next].id === 'noface') {
-      loadFaceDetector().catch(() => {
-        chooseFilter(0);
-        toast('Filtre indisponible : il faut du réseau la première fois', 3500);
-      });
-    }
+    CAMERA_FILTERS[next].enter?.();
+    CAMERA_FILTERS[next].load?.().catch(() => {
+      if (cameraFilter !== next) return;
+      chooseFilter(0);
+      toast('Filtre indisponible : il faut du réseau la première fois', 3500);
+    });
   }
   layoutTray();
 }
 
-/** Un swipe, dans un sens ou dans l'autre, passe au filtre voisin ; après le dernier, on revient au début. */
+/** Un swipe passe au filtre voisin, un grand swipe en saute plusieurs ; après le dernier, on revient au début. */
 function slideFilter(dx) {
-  const count = CAMERA_FILTERS.length;
-  chooseFilter((cameraFilter - Math.sign(dx) + count) % count);
+  const last = CAMERA_FILTERS.length - 1;
+  const next = cameraFilter - Math.sign(dx) * Math.max(1, Math.round(Math.abs(dx) / 96));
+  if (next < 0) chooseFilter(cameraFilter === 0 ? last : 0);
+  else if (next > last) chooseFilter(cameraFilter === last ? 0 : last);
+  else chooseFilter(next);
 }
 
 const canSlideFilter = () => tray.classList.contains('open') || cameraFilter > 0;

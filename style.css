@@ -233,7 +233,8 @@ body:has(.screen-light) { background: #fff; }
 #draw { top: 74px; }
 #date { top: 132px; }
 #voice { top: 190px; }
-#draw svg, #date svg, #voice svg, #undo svg { display: block; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#moments { top: 248px; }
+#draw svg, #date svg, #voice svg, #undo svg, #moments svg, #air-tools svg { display: block; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #date.on, #voice.on { background: #fff; }
 #date.on svg, #voice.on svg { stroke: #000; }
 
@@ -251,6 +252,48 @@ body:has(.screen-light) { background: #fff; }
 #voices button.chosen { background: #fff; color: #000; }
 #voices button.busy { animation: busy .7s ease-in-out infinite alternate; }
 @keyframes busy { to { opacity: .45; } }
+
+/* Quand chaque élément apparaît dans la vidéo */
+#timeline {
+  display: none;
+  position: absolute;
+  inset: auto 0 0;
+  padding: 16px 20px 24px;
+  border-radius: 22px 22px 16px 16px;
+  background: rgb(18 18 20 / .88);
+  text-align: center;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.timing #timeline { display: block; }
+.timing > .round, .timing > #save, .timing > #voices, .timing > #unmute { display: none; }
+#timeline p { margin: 0 0 12px; font-size: 14px; color: rgb(255 255 255 / .7); }
+#timeline-rows { max-height: 312px; overflow-y: auto; touch-action: pan-y; }
+#timeline-done { margin-top: 6px; padding: 10px 26px; }
+.time-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin-bottom: 14px; padding: 0 13px; font-size: 14px; text-align: left; }
+.time-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.time-when { color: #ffd60a; font-variant-numeric: tabular-nums; }
+.time-bar { position: relative; grid-column: 1 / -1; height: 34px; border-radius: 10px; background: rgb(255 255 255 / .14); touch-action: none; cursor: pointer; }
+.time-bar::before { content: ""; position: absolute; inset: -6px -13px; }
+.time-range { position: absolute; inset: 0; margin: 0 -13px; border: solid #ffd60a; border-width: 3px 13px; border-radius: 10px; background: rgb(255 214 10 / .28); }
+.time-range::before, .time-range::after { content: ""; position: absolute; top: 7px; width: 3px; height: 14px; border-radius: 2px; background: rgb(0 0 0 / .55); }
+.time-range::before { left: -8px; }
+.time-range::after { right: -8px; }
+.time-bar.held .time-range { background: rgb(255 214 10 / .45); }
+.time-bar.busy { animation: busy .7s ease-in-out infinite alternate; }
+.time-head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+
+/* Outils du dessin 3D */
+#air-tools { display: none; position: absolute; top: 74px; right: 16px; flex-direction: column; align-items: center; gap: 10px; width: 46px; }
+.air #air-tools { display: flex; }
+#air-tools > button { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgb(0 0 0 / .45); }
+#air-tools > button > svg { width: 22px; height: 22px; }
+#air-brush canvas { width: 46px; height: 46px; }
+#air-size::after { content: ""; width: var(--dot); height: var(--dot); border-radius: 50%; background: #fff; }
+#air-colors { display: flex; flex-direction: column; gap: 10px; max-height: 190px; padding: 10px 8px; overflow-y: auto; border-radius: 23px; background: rgb(0 0 0 / .45); scrollbar-width: none; touch-action: pan-y; }
+#air-colors button { flex: none; width: 30px; height: 30px; border: 2px solid rgb(255 255 255 / .6); border-radius: 50%; touch-action: pan-y; }
+#air-colors button.chosen { border: 4px solid #fff; }
+#air-start { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); white-space: nowrap; }
 
 #drawing { touch-action: none; }
 #pens { display: none; }

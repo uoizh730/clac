@@ -76,7 +76,7 @@ const COLORS = ['#ffffff', '#000000', '#ff3b30', '#ff9500', '#ffd60a', '#34c759'
 const SHARP = 2;         // les textes sont dessinés en double pour rester nets une fois agrandis
 const TEXT_WIDTH = 900;  // largeur maxi d'une ligne, sur les 1080 de l'image
 
-let texts = [];          // { value, font, color, back, x, y, angle, scale, sprite }
+let texts = [];          // { value, font, color, back, x, y, angle, scale, sprite, span }
 let current = null;      // texte en cours d'écriture
 let style = { font: 0, color: COLORS[0], back: null };
 let painting = 'color';  // ce que changent les pastilles : 'color' (texte) ou 'back' (fond)
@@ -174,9 +174,9 @@ function placeSprite({ sprite, x, y, angle, scale }) {
   sprite.style.transform = `translate(-50%, -50%) rotate(${angle}rad) scale(${scale})`;
 }
 
-function paintTexts(c) {
+function paintTexts(c, time) {
   const unit = c.canvas.width / 1080;
-  for (const { sprite, x, y, angle, scale } of layers()) {
+  for (const { sprite, x, y, angle, scale } of layers().filter((one) => isShown(one, time))) {
     const w = sprite.width / SHARP * unit, h = sprite.height / SHARP * unit;
     c.save();
     c.translate(x * c.canvas.width, y * c.canvas.height);
@@ -292,7 +292,7 @@ layer.addEventListener('pointerdown', (event) => {
     moved = false;
   } else if (!held) {
     // Deux doigts à côté : on prend le dernier texte, sinon la date.
-    held = layers().at(-1) ?? null;
+    held = layers().findLast(({ sprite }) => sprite.style.visibility !== 'hidden') ?? null;
   }
   fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (fingers.size === 2) moved = true;
@@ -362,8 +362,8 @@ async function renderVideo(file, onProgress) {
       process(sample) {
         sample.draw(c, 0, 0, canvas.width, canvas.height);
         paintGrade(c);
-        paintDrawing(c);
-        paintTexts(c);
+        paintDrawing(c, sample.timestamp);
+        paintTexts(c, sample.timestamp);
         return canvas;
       },
     },
@@ -379,7 +379,7 @@ async function renderVideo(file, onProgress) {
 async function fileToSave(onProgress) {
   const version = edits, isVideo = !clip.hidden;
   const { file } = await currentClip();
-  if (!gradeIndex && !texts.length && !strokes.length) return file;
+  if (!gradeIndex && !layers().length && !strokes.length) return file;
   if (rendered?.edits === version) return rendered.file;
 
   if (isVideo) clip.pause();
@@ -402,6 +402,7 @@ function resetEditor() {
   cancelRender();
   resetDrawing();
   resetVoice();
+  resetTimeline();
   texts.forEach(({ sprite }) => sprite.remove());
   texts = [];
   stamp?.sprite.remove();

@@ -11,7 +11,10 @@ const VOICE_LIST = [
 ];
 let voice = '';
 let sound = null;          // son d'origine décodé, en promesse
-const voiced = new Map();  // voix -> promesse de { file, url }
+const voiced = new Map();  // voix -> { key, job } ; job promet { file, url }
+const changedSounds = new Map(); // voix -> son entier avec cette voix, en promesse
+const outdated = [];       // vidéos remplacées, à libérer
+const voiceTiming = { span: null };
 
 const voiceButtons = VOICE_LIST.map(([id, name]) => {
   const button = document.createElement('button');
@@ -100,51 +103,84 @@ async function replaceSound(M, file, samples) {
   return new Blob([output.target.buffer], { type: 'video/mp4' });
 }
 
+/** La voix changée seulement entre les deux moments choisis, avec un fondu très court aux bords. */
+function mixSpan(original, changed, span) {
+  if (!span) return changed;
+  const fade = SOUND_RATE * 0.015, [from, to] = span.map((value) => value * SOUND_RATE);
+  return original.map((value, i) => {
+    const part = Math.min(1, Math.max(0, Math.min(i - from, to - i) / fade + 0.5));
+    return value + (changed[i] - value) * part;
+  });
+}
+
 function voicedClip(id) {
-  if (!voiced.has(id)) {
-    const { file } = capture;
-    const job = (async () => {
-      const M = await import(MEDIABUNNY);
-      sound ??= readSound(M, file);
-      const blob = await replaceSound(M, file, await transform(await sound, id));
-      const result = new File([blob], file.name.replace(/\.\w+$/, '.mp4'), { type: blob.type });
-      return { file: result, url: URL.createObjectURL(result) };
-    })();
-    job.catch(() => { voiced.delete(id); sound = null; });
-    voiced.set(id, job);
-  }
-  return voiced.get(id);
+  const key = `${id} ${voiceTiming.span ?? ''}`;
+  const known = voiced.get(id);
+  if (known?.key === key) return known.job;
+
+  const { file } = capture, { span } = voiceTiming;
+  const job = (async () => {
+    const M = await import(MEDIABUNNY);
+    sound ??= readSound(M, file);
+    const original = await sound;
+    if (!changedSounds.has(id)) changedSounds.set(id, transform(original, id));
+    const blob = await replaceSound(M, file, mixSpan(original, await changedSounds.get(id), span));
+    const result = new File([blob], file.name.replace(/\.\w+$/, '.mp4'), { type: blob.type });
+    return { file: result, url: URL.createObjectURL(result) };
+  })();
+  job.catch(() => {
+    if (voiced.get(id)?.job === job) voiced.delete(id);
+    changedSounds.delete(id);
+    sound = null;
+  });
+  if (known) outdated.push(known.job);
+  voiced.set(id, { key, job });
+  return job;
 }
 
 /** La vidéo à montrer et à enregistrer : avec la voix choisie, ou l'originale. */
 const currentClip = async () => (voice ? voicedClip(voice) : capture);
 
-async function chooseVoice(id) {
-  if (!capture || saving || id === voice) return;
-  const current = capture, previous = voice;
-  voice = id;
-  edits += 1;
-  // Pendant le toucher : l'iPhone autorise alors le son pour la suite.
-  clip.muted = false;
-  clip.play().catch(() => {});
-  byId('unmute').hidden = true;
+const forget = (job) => job.then(({ url }) => URL.revokeObjectURL(url)).catch(() => {});
+
+/** Prépare la vidéo avec la voix actuelle et la joue. En cas d'échec, revient à la voix `previous`. */
+async function refreshVoice(previous, from = 0) {
+  const current = capture, id = voice, { span } = voiceTiming;
+  const changed = () => capture !== current || voice !== id || voiceTiming.span !== span;
   showVoice(Boolean(id));
   try {
     await currentClip();
-    if (capture !== current || voice !== id) return;
-    if (!document.hidden) await playClip();
+    if (changed()) return;
+    if (!document.hidden) await playClip(from);
+    outdated.splice(0).forEach(forget);
   } catch {
-    if (capture !== current || voice !== id) return;
+    if (changed()) return;
     voice = previous === id ? '' : previous;
     edits += 1;
+    if (previous === id && !document.hidden) playClip(from);
     toast(navigator.onLine ? 'Voix impossible sur cette vidéo' : 'Il faut du réseau la première fois', 3000);
   }
   showVoice();
 }
 
+async function chooseVoice(id) {
+  if (!capture || saving || id === voice) return;
+  const previous = voice;
+  voice = id;
+  if (!id) voiceTiming.span = null;
+  edits += 1;
+  // Pendant le toucher : l'iPhone autorise alors le son pour la suite.
+  clip.muted = false;
+  clip.play().catch(() => {});
+  byId('unmute').hidden = true;
+  await refreshVoice(previous);
+}
+
 function resetVoice() {
-  for (const job of voiced.values()) job.then(({ url }) => URL.revokeObjectURL(url)).catch(() => {});
+  [...outdated.splice(0), ...[...voiced.values()].map(({ job }) => job)].forEach(forget);
   voiced.clear();
+  changedSounds.clear();
+  voiceTiming.span = null;
   sound = null;
   voice = '';
   byId('voices').scrollLeft = 0;

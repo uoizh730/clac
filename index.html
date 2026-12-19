@@ -14,7 +14,7 @@
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
-{ "imports": { "mediabunny": "https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs" } }
+{"imports": {"mediabunny":"https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs" } }
 </script>
 </head>
 <body>
@@ -30,6 +30,18 @@
   </button>
   <span id="filter-status" role="status"></span>
   <div id="tray"></div>
+  <div id="air-tools">
+    <button id="air-brush" aria-label="Changer de pinceau"><canvas width="92" height="92"></canvas></button>
+    <button id="air-size" aria-label="Changer l'épaisseur"></button>
+    <div id="air-colors"></div>
+    <button id="air-undo" aria-label="Annuler le dernier trait" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+    </button>
+    <button id="air-clear" aria-label="Tout effacer" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+    </button>
+  </div>
+  <button id="air-start" class="pill" hidden>Activer le dessin 3D</button>
 
   <button id="pause" aria-label="Mettre la vidéo en pause">
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -65,7 +77,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
     </button>
     <button id="voice" class="round right" aria-label="Changer la voix">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M7.500 7v10M12 3v18M16.500 7v10M21 10v4"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M7.5  7v10M12 3v18M16.5  7v10M21 10v4"/></svg>
+    </button>
+    <button id="moments" class="round right" aria-label="Choisir quand ça apparaît" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14M21 5v14M7 12h10M9.5 9L6.5  12l3 3M14.5  9l3 3-3 3"/></svg>
     </button>
     <div id="voices" class="choices"></div>
     <button id="discard" class="round" aria-label="Supprimer">
@@ -81,6 +96,11 @@
       <div id="pen-sizes"></div>
       <div id="pen-colors" class="choices"></div>
     </div>
+    <div id="timeline">
+      <p>Glisse les bords pour choisir quand ça apparaît</p>
+      <div id="timeline-rows"></div>
+      <button id="timeline-done" class="pill">OK</button>
+    </div>
     <div id="writer" hidden>
       <button id="text-done" class="pill">OK</button>
       <textarea id="writing" rows="3" placeholder="Écris ici" autocapitalize="sentences" spellcheck="false"></textarea>
@@ -95,10 +115,13 @@
 
   <p id="toast" role="status"></p>
 </main>
+<script src="air.js"></script>
+<script src="filters.js"></script>
 <script src="faces.js"></script>
 <script src="editor.js"></script>
 <script src="drawing.js"></script>
 <script src="voices.js"></script>
+<script src="timeline.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

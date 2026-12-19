@@ -558,12 +558,13 @@ function showReview(blob, kind) {
   review.hidden = false;
 }
 
-async function playClip() {
+async function playClip(from = 0) {
   const current = capture, { url } = await currentClip();
   if (capture !== current || document.hidden) return;
   $('unmute').hidden = true;
   clip.muted = false;
   clip.src = url;
+  if (from) clip.addEventListener('loadedmetadata', () => { clip.currentTime = from; }, { once: true });
   clip.play().catch((error) => {
     if (error.name === 'AbortError') return;
     // L'iPhone veut un toucher pour mettre le son : on lit en muet et on le propose.
@@ -770,12 +771,15 @@ view.addEventListener('pointermove', (event) => {
   if (event.pointerId !== drag?.id) return;
   const up = drag.y - event.clientY;
   if (Math.hypot(event.clientX - drag.x, up) > DRAG_THRESHOLD) drag.moved = true;
+  if (drag.moved && airMove(event, drag)) return;
   drag.sideways ??= drag.moved ? Math.abs(event.clientX - drag.x) > Math.abs(up) : undefined;
   if (drag.moved && !drag.sideways && (state === 'idle' || state === 'recording')) zoomByDrag(drag.zoom, up);
 });
 
 view.addEventListener('pointercancel', (event) => {
-  if (event.pointerId === drag?.id) drag = null;
+  if (event.pointerId !== drag?.id) return;
+  drag = null;
+  airLift();
 });
 
 view.addEventListener('pointerup', (event) => {
@@ -783,10 +787,11 @@ view.addEventListener('pointerup', (event) => {
   const { moved, sideways, x } = drag;
   drag = null;
   if (moved) {
+    if (airLift()) return;
     // Ronds visibles : un swipe sur l'écran change aussi de filtre.
     const slid = event.clientX - x;
     if (sideways && Math.abs(slid) > 50 && state === 'idle' && canSlideFilter()) {
-      slideFilter(slid);
+      slideFilter(Math.sign(slid));
     }
     return;
   }
@@ -851,6 +856,7 @@ function drawLoop() {
 
 watchFrames();
 drawLoop();
+followTime();
 // Le navigateur peut suspendre requestAnimationFrame pendant un changement de caméra :
 // ce minuteur prend le relais pour que la vidéo n'ait jamais de trou.
 setInterval(() => { if (performance.now() - lastDrawAt > 45) draw(); }, 16);
