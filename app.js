@@ -245,6 +245,7 @@ async function switchCamera() {
   const previous = facing;
   try {
     await openCamera(previous === 'environment' ? 'user' : 'environment');
+    updateLight();
   } catch {
     facing = previous;
     start();
@@ -325,18 +326,22 @@ function draw() {
   }
 
   shownZoom += (zoom - shownZoom) * 0.35;
-  const scale = Math.max(view.width / w, view.height / h) * shownZoom;
-  const dw = w * scale, dh = h * scale;
-  ctx.save();
-  if (facing === 'user' && MIRROR_SELFIE) {
-    ctx.translate(view.width, 0);
-    ctx.scale(-1, 1);
-  }
-  ctx.drawImage(source, (view.width - dw) / 2, (view.height - dh) / 2, dw, dh);
-  ctx.restore();
+  paintCamera(ctx, view.width, view.height, shownZoom);
+  paintCameraFilter(ctx, shownZoom, paintCamera);
 }
 
-let focusWarned = false;
+function paintCamera(c, width, height, zoomed) {
+  const w = source.videoWidth, h = source.videoHeight;
+  const scale = Math.max(width / w, height / h) * zoomed;
+  const dw = w * scale, dh = h * scale;
+  c.save();
+  if (facing === 'user' && MIRROR_SELFIE) {
+    c.translate(width, 0);
+    c.scale(-1, 1);
+  }
+  c.drawImage(source, (width - dw) / 2, (height - dh) / 2, dw, dh);
+  c.restore();
+}
 
 /** Fait le point à l'endroit touché, si le navigateur le permet. */
 async function focusAt(event) {
@@ -347,12 +352,8 @@ async function focusAt(event) {
   const mode = ['single-shot', 'continuous'].find((name) => modes.includes(name));
   const supported = navigator.mediaDevices.getSupportedConstraints().pointsOfInterest;
 
-  if (!mode || !supported) {
-    // On ne montre pas un faux carré de focus : ce serait mentir.
-    if (!focusWarned) toast('Focus au toucher bloqué par Safari, il reste automatique', 3500);
-    focusWarned = true;
-    return;
-  }
+  // Safari ne le permet pas : pas de faux carré de focus, ce serait mentir.
+  if (!mode || !supported) return;
 
   const ring = $('focus');
   ring.style.left = `${x}px`;
@@ -369,12 +370,63 @@ async function focusAt(event) {
   }).catch(() => {});
 }
 
+// --- Flash ----------------------------------------------------------------
+
+const pauseFor = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let flashOn = false;
+let lightChange = Promise.resolve();
+
+/** Arrière : la lampe du téléphone. Avant : il n'y en a pas, l'écran éclaire en blanc. */
+function setLight(on) {
+  stage.classList.toggle('screen-light', on && facing === 'user');
+  const track = videoTrack;
+  if (facing === 'user' || !track?.getCapabilities?.().torch) return Promise.resolve();
+  lightChange = lightChange.then(() => track.applyConstraints({
+    ...videoConstraints(facing), advanced: [{ torch: on }],
+  })).catch(() => {});
+  return lightChange;
+}
+
+/** Pendant une vidéo, la lumière suit le bouton, même entre deux coupures. */
+function updateLight() {
+  setLight(flashOn && state === 'recording');
+}
+
+/** Comme l'appareil photo : un premier éclair court, puis le vrai, le temps que l'image s'adapte. */
+async function flashForPhoto() {
+  await setLight(true);
+  await pauseFor(220);
+  await setLight(false);
+  await pauseFor(120);
+  await setLight(true);
+  await pauseFor(450);
+}
+
+function toggleFlash() {
+  if (!flashOn && facing === 'environment' && videoTrack && !videoTrack.getCapabilities?.().torch) {
+    toast('Safari ne donne pas accès au flash arrière', 3000);
+    return;
+  }
+  flashOn = !flashOn;
+  $('flash').classList.toggle('on', flashOn);
+  $('flash').setAttribute('aria-pressed', String(flashOn));
+  updateLight();
+}
+
 // --- Photo et vidéo -------------------------------------------------------
 
 async function takePhoto() {
   if (state !== 'idle' || !videoTrack) return;
-  state = 'takingPhoto';
   let blob = null;
+  if (flashOn) {
+    state = 'flashing';
+    await flashForPhoto();
+    if (state !== 'flashing') return;
+    newFrame = true;
+    draw();
+  }
+  state = 'takingPhoto';
+  if (flashOn) setLight(false);
   try {
     // toDataURL plutôt que toBlob, que le navigateur peut retarder de plusieurs secondes.
     blob = await (await fetch(view.toDataURL('image/jpeg', 0.95))).blob();
@@ -466,6 +518,7 @@ function togglePause() {
 function setRecordingLook(on) {
   stage.classList.toggle('recording', on);
   if (!on) stage.classList.remove('locked', 'paused');
+  updateLight();
   shutter.setAttribute('aria-label', on ? 'Arrêter la vidéo' : 'Prendre une photo, ou maintenir pour filmer');
 }
 
@@ -529,6 +582,7 @@ function unmute() {
 }
 
 function closeReview() {
+  resetEditor();
   review.hidden = true;
   $('unmute').hidden = true;
   setZoom(1);
@@ -549,26 +603,40 @@ let saving = false;
 async function save() {
   if (!capture || saving) return;
   saving = true;
+  let label = 'Enregistrer';
   $('save').textContent = 'Chargement…';
+  const current = capture;
   try {
-    if (navigator.canShare?.({ files: [capture.file] })) {
+    const file = await fileToSave((done) => {
+      $('save').textContent = `Montage… ${Math.round(done * 100)} %`;
+    });
+    if (capture !== current) return;
+    $('save').textContent = 'Chargement…';
+    if (navigator.canShare?.({ files: [file] })) {
       // Le web n'a pas accès à la galerie : on passe par « Enregistrer » du menu iPhone.
-      await navigator.share({ files: [capture.file] });
+      await navigator.share({ files: [file] });
     } else {
       const link = document.createElement('a');
-      link.href = capture.url;
-      link.download = capture.file.name;
+      link.href = URL.createObjectURL(file);
+      link.download = file.name;
       link.click();
       await new Promise((resolve) => setTimeout(resolve, 500));
+      URL.revokeObjectURL(link.href);
     }
     closeReview();
     toast('C’est bon ✓');
   } catch (error) {
     // Menu fermé sans rien choisir : on garde l'aperçu, rien n'est perdu.
-    if (error.name !== 'AbortError') toast('Pas enregistré, réessaie');
+    if (capture !== current) return;
+    if (error.name === 'NotAllowedError') {
+      // Le montage a duré : l'iPhone redemande un toucher. Le fichier est prêt, c'est immédiat.
+      label = 'Prêt ! Touche pour enregistrer';
+    } else if (error.name !== 'AbortError') {
+      toast('Pas enregistré, réessaie');
+    }
   } finally {
     saving = false;
-    $('save').textContent = 'Enregistrer';
+    $('save').textContent = label;
   }
 }
 
@@ -682,7 +750,8 @@ view.addEventListener('pointermove', (event) => {
   if (event.pointerId !== drag?.id) return;
   const up = drag.y - event.clientY;
   if (Math.hypot(event.clientX - drag.x, up) > DRAG_THRESHOLD) drag.moved = true;
-  if (drag.moved && (state === 'idle' || state === 'recording')) zoomByDrag(drag.zoom, up);
+  drag.sideways ??= drag.moved ? Math.abs(event.clientX - drag.x) > Math.abs(up) : undefined;
+  if (drag.moved && !drag.sideways && (state === 'idle' || state === 'recording')) zoomByDrag(drag.zoom, up);
 });
 
 view.addEventListener('pointercancel', (event) => {
@@ -691,9 +760,16 @@ view.addEventListener('pointercancel', (event) => {
 
 view.addEventListener('pointerup', (event) => {
   if (event.pointerId !== drag?.id) return;
-  const { moved } = drag;
+  const { moved, sideways, x } = drag;
   drag = null;
-  if (moved) return;
+  if (moved) {
+    // Ronds visibles : un swipe sur l'écran change aussi de filtre.
+    const slid = event.clientX - x;
+    if (sideways && Math.abs(slid) > 50 && state === 'idle' && tray.classList.contains('open')) {
+      chooseFilter(cameraFilter - Math.sign(slid));
+    }
+    return;
+  }
 
   const near = Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 60;
   if (near && event.timeStamp - lastTap.time < DOUBLE_TAP_DELAY) {
@@ -703,14 +779,17 @@ view.addEventListener('pointerup', (event) => {
   } else {
     lastTap = { time: event.timeStamp, x: event.clientX, y: event.clientY };
     // Attend de savoir si c'est un double-tap.
-    focusTimer = setTimeout(() => focusAt(event), DOUBLE_TAP_DELAY);
+    focusTimer = setTimeout(() => {
+      focusAt(event);
+      if (state === 'idle') toggleTray();
+    }, DOUBLE_TAP_DELAY);
   }
 });
 
 let focusTimer;
 
 // Bloque le zoom, la loupe et le menu de Safari sur la caméra et le bouton.
-for (const element of [view, shutter, lock, $('pause')]) {
+for (const element of [view, shutter, lock, $('pause'), $('flash')]) {
   element.addEventListener('touchstart', (event) => event.preventDefault(), { passive: false });
 }
 document.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -720,7 +799,9 @@ document.addEventListener('gesturestart', (event) => event.preventDefault());
 
 $('retry').addEventListener('click', retry);
 source.addEventListener('playing', () => { $('message').hidden = true; });
-$('discard').addEventListener('click', () => { if (!saving) closeReview(); });
+$('discard').addEventListener('click', () => { if (!saving || conversion) closeReview(); });
+$('flash').addEventListener('pointerdown', toggleFlash);
+$('flash').addEventListener('click', (event) => { if (event.detail === 0) toggleFlash(); });
 $('save').addEventListener('click', save);
 $('unmute').addEventListener('click', unmute);
 document.addEventListener('pointerdown', wakeAudio, true);

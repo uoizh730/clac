@@ -162,7 +162,7 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
 .pill { padding: 14px 28px; border-radius: 999px; background: #fff; color: #000; }
 #unmute { position: absolute; left: 50%; bottom: 100px; transform: translateX(-50%); background: rgb(0 0 0 / .6); color: #fff; white-space: nowrap; }
 #save { position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); }
-#discard {
+.round {
   position: absolute;
   top: 16px;
   left: 16px;
@@ -172,6 +172,102 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
   border-radius: 50%;
   background: rgb(0 0 0 / .45);
 }
+.round.right { left: auto; right: 16px; }
+#flash svg { display: block; fill: #fff; }
+#flash.on { background: #ffd60a; }
+#flash.on svg { fill: #000; }
+#add-text { padding: 0; font: 700 24px Georgia, serif; }
+
+/* Flash avant : l'écran sert de lampe. Ce cadre blanc n'est pas enregistré. */
+body { transition: background .1s; }
+body:has(.screen-light) { background: #fff; }
+#stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 46px #fff, inset 0 0 60px 60px #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+#stage.screen-light::after { opacity: 1; }
+.screen-light #flash, .screen-light #pause, .screen-light #shutter, .screen-light #lock { z-index: 1; }
+.screen-light #shutter { border-color: #ddd; }
+
+#tray {
+  position: absolute;
+  inset: auto 0 20px;
+  height: 108px;
+  pointer-events: none;
+  touch-action: none;
+}
+#tray.open { pointer-events: auto; }
+.bubble {
+  position: absolute;
+  left: 50%;
+  top: 24px;
+  width: 60px;
+  height: 60px;
+  margin-left: -30px;
+  padding: 14px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / .5);
+  transform: translateX(var(--x));
+  opacity: 0;
+  transition: transform .2s, opacity .2s;
+}
+.bubble svg { display: block; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; pointer-events: none; }
+#tray.open .bubble, .bubble.chosen:not(:first-child) { opacity: 1; }
+.recording .bubble:not(.chosen) { opacity: 0 !important; }
+.recording #tray { pointer-events: none; }
+#filter-status {
+  position: absolute;
+  top: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / .5);
+  font-size: 14px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#filter-status:empty { display: none; }
+
+#graded, #layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+#layer { overflow: hidden; touch-action: none; }
+.sprite { position: absolute; touch-action: none; }
+#writer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  background: rgb(0 0 0 / .6);
+}
+#text-done { align-self: flex-end; margin-right: 16px; padding: 10px 20px; }
+#writing {
+  width: 86%;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  text-align: center;
+  text-shadow: 0 0 8px rgb(0 0 0 / .6);
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: auto;
+}
+#writing::placeholder { color: rgb(255 255 255 / .6); }
+.choices { display: flex; gap: 10px; width: 100%; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+.choices button { flex: none; touch-action: pan-x; }
+#fonts button, #boxed { padding: 8px 14px; border-radius: 999px; background: rgb(255 255 255 / .18); color: #fff; }
+#fonts button.chosen, #boxed.chosen { background: #fff; color: #000; }
+#colors button { width: 34px; height: 34px; border: 2px solid rgb(255 255 255 / .7); border-radius: 50%; }
+#colors button.chosen { outline: 3px solid #fff; outline-offset: 2px; }
+
 #discard svg { display: block; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; }
 
 #toast {

@@ -1,6 +1,12 @@
 // Ouvre l'app tout de suite depuis le cache, et récupère la nouvelle version pour la prochaine fois.
-const CACHE = 'snoop-6';
-const FILES = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const CACHE = 'snoop-7';
+const FILES = ['./', 'style.css', 'faces.js', 'editor.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+
+const LIBRARIES = [
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@',
+  'https://cdn.jsdelivr.net/npm/mediabunny@',
+  'https://storage.googleapis.com/mediapipe-models/',
+];
 
 self.addEventListener('install', (event) => {
   const requests = FILES.map((file) => new Request(file, { cache: 'reload' }));
@@ -20,7 +26,20 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET' || !request.url.startsWith(self.registration.scope)) return;
+  if (request.method !== 'GET') return;
+
+  // Outils visages et montage : version figée, gardée sur le téléphone après le premier chargement.
+  if (LIBRARIES.some((url) => request.url.startsWith(url))) {
+    event.respondWith(caches.open('libraries').then(async (cache) => {
+      const cached = await cache.match(request.url);
+      if (cached) return cached;
+      const response = await fetch(request.url, { mode: 'cors', credentials: 'omit' });
+      if (response.ok) await cache.put(request.url, response.clone());
+      return response;
+    }));
+    return;
+  }
+  if (!request.url.startsWith(self.registration.scope)) return;
 
   event.respondWith(caches.open(CACHE).then(async (cache) => {
     const cached = await cache.match(request, { ignoreSearch: true });

@@ -22,6 +22,12 @@
   <span id="zoom" aria-hidden="true"></span>
   <span id="focus" aria-hidden="true"></span>
 
+  <button id="flash" class="round right" aria-label="Flash" aria-pressed="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/></svg>
+  </button>
+  <span id="filter-status" role="status"></span>
+  <div id="tray"></div>
+
   <button id="pause" aria-label="Mettre la vidéo en pause">
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path id="pause-bars" d="M8 5v14M16 5v14"/>
@@ -45,15 +51,27 @@
   <section id="review" hidden>
     <img id="photo" alt="Photo prise" hidden>
     <video id="clip" playsinline loop disableremoteplayback hidden></video>
-    <button id="discard" aria-label="Supprimer">
+    <canvas id="graded" width="540" height="960" hidden></canvas>
+    <div id="layer"></div>
+    <button id="add-text" class="round right" aria-label="Ajouter un texte">T</button>
+    <button id="discard" class="round" aria-label="Supprimer">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
     <button id="unmute" class="pill" hidden>Mettre le son</button>
     <button id="save" class="pill">Enregistrer</button>
+    <div id="writer" hidden>
+      <button id="text-done" class="pill">OK</button>
+      <textarea id="writing" rows="3" placeholder="Écris ici" autocapitalize="sentences" spellcheck="false"></textarea>
+      <div id="fonts" class="choices"></div>
+      <div id="colors" class="choices"></div>
+      <button id="boxed">Fond coloré</button>
+    </div>
   </section>
 
   <p id="toast" role="status"></p>
 </main>
+<script src="faces.js"></script>
+<script src="editor.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
