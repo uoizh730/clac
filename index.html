@@ -28,6 +28,9 @@
   <button id="flash" class="round right" aria-label="Flash" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/></svg>
   </button>
+  <button id="no-filter" class="round" aria-label="Enlever le filtre" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
   <span id="filter-status" role="status"></span>
   <div id="tray"></div>
   <div id="air-tools">
@@ -79,6 +82,9 @@
     <button id="voice" class="round right" aria-label="Changer la voix">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M7.5  7v10M12 3v18M16.5  7v10M21 10v4"/></svg>
     </button>
+    <button id="narrate" class="round right" aria-label="Ajouter une voix off">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
     <button id="moments" class="round right" aria-label="Choisir quand ça apparaît" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14M21 5v14M7 12h10M9.5 9L6.5  12l3 3M14.5  9l3 3-3 3"/></svg>
     </button>
@@ -95,6 +101,12 @@
       <button id="draw-done" class="pill">OK</button>
       <div id="pen-sizes"></div>
       <div id="pen-colors" class="choices"></div>
+    </div>
+    <div id="narrator">
+      <p id="narrator-text"></p>
+      <div id="narrator-bar" class="time-bar"><canvas></canvas><i class="time-head"></i></div>
+      <button id="narrate-record"></button>
+      <button id="narrate-cancel">Annuler</button>
     </div>
     <div id="timeline">
       <p>Glisse les bords pour choisir quand ça apparaît</p>
@@ -115,12 +127,14 @@
 
   <p id="toast" role="status"></p>
 </main>
+<script src="vision.js"></script>
 <script src="air.js"></script>
 <script src="filters.js"></script>
 <script src="faces.js"></script>
 <script src="editor.js"></script>
 <script src="drawing.js"></script>
 <script src="voices.js"></script>
+<script src="voiceover.js"></script>
 <script src="timeline.js"></script>
 <script src="app.js"></script>
 </body>

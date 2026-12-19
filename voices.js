@@ -53,6 +53,21 @@ async function readSound(M, file) {
   return mono;
 }
 
+/** Son d'origine, décodé une seule fois. Une vidéo muette donne un silence. */
+function originalSound(M, file) {
+  sound ??= (async () => {
+    const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+    if (await input.getPrimaryAudioTrack()) return readSound(M, file);
+    return new Float32Array(Math.ceil(await input.computeDuration() * SOUND_RATE));
+  })();
+  return sound;
+}
+
+async function prepareEncoder(M) {
+  if (await M.canEncodeAudio('aac', { numberOfChannels: 1, sampleRate: SOUND_RATE, bitrate: 128_000 })) return;
+  (await import(AAC_ENCODER)).registerAacEncoder();
+}
+
 function transform(samples, id) {
   return new Promise((resolve, reject) => {
     const worker = new Worker('voice-worker.js');
@@ -67,10 +82,8 @@ function transform(samples, id) {
 async function replaceSound(M, file, samples) {
   const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
   const track = await input.getPrimaryVideoTrack(), oldSound = await input.getPrimaryAudioTrack();
-  const begin = Math.max(0, await oldSound.getFirstTimestamp());
-  if (!await M.canEncodeAudio('aac', { numberOfChannels: 1, sampleRate: SOUND_RATE, bitrate: 128_000 })) {
-    (await import(AAC_ENCODER)).registerAacEncoder();
-  }
+  const begin = Math.max(0, await oldSound?.getFirstTimestamp() ?? 0);
+  await prepareEncoder(M);
 
   const output = new M.Output({ format: new M.Mp4OutputFormat(), target: new M.BufferTarget() });
   const images = new M.EncodedVideoPacketSource(track.codec);
@@ -113,18 +126,20 @@ function mixSpan(original, changed, span) {
   });
 }
 
+const soundKey = () => `${voice} ${voiceTiming.span ?? ''} ${voiceoverKey()}`;
+
 function voicedClip(id) {
-  const key = `${id} ${voiceTiming.span ?? ''}`;
+  const key = soundKey();
   const known = voiced.get(id);
   if (known?.key === key) return known.job;
 
   const { file } = capture, { span } = voiceTiming;
   const job = (async () => {
     const M = await import(MEDIABUNNY);
-    sound ??= readSound(M, file);
-    const original = await sound;
-    if (!changedSounds.has(id)) changedSounds.set(id, transform(original, id));
-    const blob = await replaceSound(M, file, mixSpan(original, await changedSounds.get(id), span));
+    const original = await originalSound(M, file);
+    if (id && !changedSounds.has(id)) changedSounds.set(id, transform(original, id));
+    const spoken = id ? mixSpan(original, await changedSounds.get(id), span) : original;
+    const blob = await replaceSound(M, file, addVoiceovers(spoken));
     const result = new File([blob], file.name.replace(/\.\w+$/, '.mp4'), { type: blob.type });
     return { file: result, url: URL.createObjectURL(result) };
   })();
@@ -138,16 +153,16 @@ function voicedClip(id) {
   return job;
 }
 
-/** La vidéo à montrer et à enregistrer : avec la voix choisie, ou l'originale. */
-const currentClip = async () => (voice ? voicedClip(voice) : capture);
+/** La vidéo à montrer et à enregistrer : avec la voix choisie et les voix off, ou l'originale. */
+const currentClip = async () => (voice || voiceovers.length ? voicedClip(voice) : capture);
 
 const forget = (job) => job.then(({ url }) => URL.revokeObjectURL(url)).catch(() => {});
 
-/** Prépare la vidéo avec la voix actuelle et la joue. En cas d'échec, revient à la voix `previous`. */
-async function refreshVoice(previous, from = 0) {
-  const current = capture, id = voice, { span } = voiceTiming;
-  const changed = () => capture !== current || voice !== id || voiceTiming.span !== span;
-  showVoice(Boolean(id));
+/** Prépare la vidéo avec le son actuel et la joue. En cas d'échec, `undo` remet le son d'avant. */
+async function refreshVoice(undo, from = 0) {
+  const current = capture, key = soundKey();
+  const changed = () => capture !== current || soundKey() !== key;
+  showVoice(Boolean(voice));
   try {
     await currentClip();
     if (changed()) return;
@@ -155,9 +170,9 @@ async function refreshVoice(previous, from = 0) {
     outdated.splice(0).forEach(forget);
   } catch {
     if (changed()) return;
-    voice = previous === id ? '' : previous;
+    undo();
     edits += 1;
-    if (previous === id && !document.hidden) playClip(from);
+    if (!document.hidden) clip.play().catch(() => {});
     toast(navigator.onLine ? 'Voix impossible sur cette vidéo' : 'Il faut du réseau la première fois', 3000);
   }
   showVoice();
@@ -165,7 +180,7 @@ async function refreshVoice(previous, from = 0) {
 
 async function chooseVoice(id) {
   if (!capture || saving || id === voice) return;
-  const previous = voice;
+  const previous = voice, { span } = voiceTiming;
   voice = id;
   if (!id) voiceTiming.span = null;
   edits += 1;
@@ -173,7 +188,10 @@ async function chooseVoice(id) {
   clip.muted = false;
   clip.play().catch(() => {});
   byId('unmute').hidden = true;
-  await refreshVoice(previous);
+  await refreshVoice(() => {
+    voice = previous;
+    voiceTiming.span = span;
+  });
 }
 
 function resetVoice() {

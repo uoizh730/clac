@@ -1,6 +1,7 @@
-// Ouvre l'app tout de suite depuis le cache, et récupère la nouvelle version pour la prochaine fois.
-const CACHE = 'snoop-10';
-const FILES = ['./', 'style.css', 'air.js', 'filters.js', 'faces.js', 'editor.js', 'drawing.js', 'voices.js', 'voice-worker.js', 'timeline.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+// Ouvre l'app tout de suite depuis le cache. Une nouvelle version est téléchargée d'un bloc, pour la
+// prochaine ouverture : jamais de mélange entre deux versions, ni de rechargement pendant qu'on filme.
+const CACHE = 'snoop-11';
+const FILES = ['./', 'style.css', 'vision.js', 'air.js', 'filters.js', 'faces.js', 'editor.js', 'drawing.js', 'voices.js', 'voice-worker.js', 'voiceover.js', 'timeline.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 const LIBRARIES = [
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@',
@@ -10,19 +11,22 @@ const LIBRARIES = [
 ];
 
 self.addEventListener('install', (event) => {
-  const requests = FILES.map((file) => new Request(file, { cache: 'reload' }));
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(requests)).then(() => self.skipWaiting()));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await Promise.all(FILES.map(async (file) => {
+      // L'adresse change à chaque version : on ne reçoit pas une copie périmée du serveur.
+      const response = await fetch(`${file}?${CACHE}`, { cache: 'reload' });
+      if (!response.ok) throw new Error(file);
+      await cache.put(file, response);
+    }));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => event.waitUntil((async () => {
-  // Remplace tout de suite une ancienne version encore ouverte.
   const old = (await caches.keys()).filter((name) => /^(clac|snoop)/.test(name) && name !== CACHE);
   await Promise.all(old.map((name) => caches.delete(name)));
   await self.clients.claim();
-  if (!old.length) return;
-  for (const client of await self.clients.matchAll({ type: 'window' })) {
-    client.navigate(client.url).catch(() => {});
-  }
 })()));
 
 self.addEventListener('fetch', (event) => {
@@ -42,14 +46,7 @@ self.addEventListener('fetch', (event) => {
   }
   if (!request.url.startsWith(self.registration.scope)) return;
 
-  event.respondWith(caches.open(CACHE).then(async (cache) => {
-    const cached = await cache.match(request, { ignoreSearch: true });
-    const fresh = fetch(request, { cache: 'no-cache' }).then((response) => {
-      if (response.ok) return cache.put(request, response.clone()).then(() => response);
-      return response;
-    });
-    if (!cached) return fresh;
-    event.waitUntil(fresh.catch(() => {}));
-    return cached;
-  }));
+  event.respondWith(caches.open(CACHE)
+    .then((cache) => cache.match(request, { ignoreSearch: true }))
+    .then((cached) => cached ?? fetch(request)));
 });

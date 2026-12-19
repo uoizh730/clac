@@ -174,6 +174,8 @@ button:focus-visible { outline: 3px solid #4da3ff; outline-offset: 3px; }
 }
 .round.right { left: auto; right: 16px; }
 #flash svg { display: block; fill: #fff; }
+#no-filter svg { display: block; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
+.recording #no-filter { display: none; }
 #flash.on { background: #ffd60a; }
 #flash.on svg { fill: #000; }
 #add-text { padding: 0; font: 700 24px Georgia, serif; }
@@ -233,8 +235,9 @@ body:has(.screen-light) { background: #fff; }
 #draw { top: 74px; }
 #date { top: 132px; }
 #voice { top: 190px; }
-#moments { top: 248px; }
-#draw svg, #date svg, #voice svg, #undo svg, #moments svg, #air-tools svg { display: block; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#narrate { top: 248px; }
+#moments { top: 306px; }
+#draw svg, #date svg, #voice svg, #undo svg, #narrate svg, #moments svg, #air-tools svg { display: block; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #date.on, #voice.on { background: #fff; }
 #date.on svg, #voice.on svg { stroke: #000; }
 
@@ -254,7 +257,7 @@ body:has(.screen-light) { background: #fff; }
 @keyframes busy { to { opacity: .45; } }
 
 /* Quand chaque élément apparaît dans la vidéo */
-#timeline {
+#timeline, #narrator {
   display: none;
   position: absolute;
   inset: auto 0 0;
@@ -265,9 +268,11 @@ body:has(.screen-light) { background: #fff; }
   -webkit-user-select: none;
   user-select: none;
 }
-.timing #timeline { display: block; }
+.timing #timeline, .narrating #narrator { display: block; }
 .timing > .round, .timing > #save, .timing > #voices, .timing > #unmute { display: none; }
-#timeline p { margin: 0 0 12px; font-size: 14px; color: rgb(255 255 255 / .7); }
+.narrating > .round, .narrating > #save, .narrating > #voices, .narrating > #unmute { display: none; }
+.narrating #layer { pointer-events: none; }
+#timeline p, #narrator p { margin: 0 0 12px; font-size: 14px; color: rgb(255 255 255 / .7); }
 #timeline-rows { max-height: 312px; overflow-y: auto; touch-action: pan-y; }
 #timeline-done { margin-top: 6px; padding: 10px 26px; }
 .time-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin-bottom: 14px; padding: 0 13px; font-size: 14px; text-align: left; }
@@ -282,6 +287,19 @@ body:has(.screen-light) { background: #fff; }
 .time-bar.held .time-range { background: rgb(255 214 10 / .45); }
 .time-bar.busy { animation: busy .7s ease-in-out infinite alternate; }
 .time-head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+
+/* Voix off : la forme du son montre quand on parle */
+.time-bar canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.spoken { grid-template-columns: auto 1fr auto; }
+.spoken .time-bar { height: 58px; }
+.spoken .time-range { background: rgb(255 214 10 / .2); }
+.spoken .time-range::before, .spoken .time-range::after { top: 19px; }
+.spoken button { justify-self: start; padding: 0 4px; background: none; color: #ff6961; }
+#narrator-bar { height: 64px; margin: 0 0 16px; }
+#narrate-record { display: block; width: 68px; height: 68px; margin: 0 auto; padding: 5px; border: 4px solid #fff; border-radius: 50%; background: none; }
+#narrate-record::before { content: ""; display: block; width: 100%; height: 100%; border-radius: 50%; background: #ff3b30; transition: transform .2s, border-radius .2s; }
+#narrate-record.on::before { transform: scale(.55); border-radius: 12px; }
+#narrate-cancel { position: absolute; left: 20px; bottom: 44px; padding: 12px 4px; background: none; }
 
 /* Outils du dessin 3D */
 #air-tools { display: none; position: absolute; top: 74px; right: 16px; flex-direction: column; align-items: center; gap: 10px; width: 46px; }

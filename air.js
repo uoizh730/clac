@@ -70,6 +70,7 @@ const forward = () => (facing === 'environment' ? -1 : 1);
 
 function tuneLens(paint, now) {
   if (lastLook && now - lastLook.time < 110) return;
+  if (lenses[facing].pairs > 150) return; // réglé : plus rien à calculer
   eye ??= Object.assign(document.createElement('canvas'), { width: EYE_W, height: EYE_H })
     .getContext('2d', { alpha: false, willReadFrequently: true });
   eye.imageSmoothingQuality = 'high';
@@ -150,7 +151,7 @@ function onScreen(m, point, zoomed) {
 
 function addAirPoint(m, zoomed) {
   const point = pointInRoom(m, airFinger.x, airFinger.y, zoomed), last = airStroke.points.at(-1);
-  if (last && Math.hypot(point[0] - last[0], point[1] - last[1], point[2] - last[2]) < 0.004) return;
+  if (last && Math.hypot(point[0] - last[0], point[1] - last[1], point[2] - last[2]) < 0.008) return;
   airStroke.points.push(point);
 }
 

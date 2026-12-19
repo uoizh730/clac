@@ -547,7 +547,7 @@ function showReview(blob, kind) {
   // Micro coupé pendant l'aperçu : sinon l'iPhone lit le son tout bas, comme en appel.
   releaseMicrophone();
 
-  $('voice').hidden = kind !== 'video';
+  $('voice').hidden = $('narrate').hidden = kind !== 'video';
   photo.hidden = kind !== 'photo';
   clip.hidden = kind !== 'video';
   if (kind === 'photo') {
@@ -667,6 +667,7 @@ let pressPointer = null;
 let pressX = 0;
 let pressY = 0;
 let pressZoom = 1;
+let pressedAt = 0;
 let holdTimer;
 
 function resetShutter() {
@@ -675,7 +676,21 @@ function resetShutter() {
   pressPointer = null;
 }
 
+/** Premier doigt posé alors qu'on en croit un autre sur le bouton : le téléphone l'a perdu, on l'oublie. */
+function forgetLostFinger(event) {
+  if (!event.isPrimary || pressPointer === null) return;
+  if (press === 'recording' || press === 'locked') {
+    pressPointer = null;
+    press = 'free';
+    stage.classList.add('locked');
+  } else {
+    resetShutter();
+    layoutTray();
+  }
+}
+
 shutter.addEventListener('pointerdown', (event) => {
+  forgetLostFinger(event);
   if (pressPointer !== null) return;
   pressPointer = event.pointerId;
   shutter.setPointerCapture(event.pointerId);
@@ -684,10 +699,17 @@ shutter.addEventListener('pointerdown', (event) => {
   pressX = event.clientX;
   pressY = event.clientY;
   pressZoom = zoom;
-  holdTimer = setTimeout(() => {
-    if (startRecording()) press = 'recording'; else resetShutter();
-  }, HOLD_DELAY);
+  pressedAt = event.timeStamp;
+  holdTimer = setTimeout(holdShutter, HOLD_DELAY);
 });
+
+function holdShutter() {
+  clearTimeout(holdTimer);
+  // Caméra en train de s'ouvrir : tant que le doigt reste posé, on filme dès qu'elle est là.
+  if (!videoTrack && (opening || state === 'starting')) holdTimer = setTimeout(holdShutter, 100);
+  else if (startRecording()) press = 'recording';
+  else resetShutter();
+}
 
 function moveShutter(event) {
   if (event.pointerId !== pressPointer) return;
@@ -698,7 +720,8 @@ function moveShutter(event) {
     stage.classList.remove('locked');
   }
   // Glisser depuis le rond du milieu change de filtre au lieu de prendre une photo.
-  if (press === 'pressed' && canSlideFilter() && Math.abs(right) > 20 && Math.abs(right) > Math.abs(up)) {
+  if (press === 'pressed' && event.timeStamp - pressedAt >= HOLD_DELAY) holdShutter();
+  if (press === 'pressed' && canSlideFilter() && Math.abs(right) > 24 && Math.abs(right) > Math.abs(up)) {
     clearTimeout(holdTimer);
     press = 'sliding';
   }
@@ -764,6 +787,7 @@ let drag = null; // { id, y, zoom, moved }
 let lastTap = { time: -Infinity, x: 0, y: 0 };
 
 view.addEventListener('pointerdown', (event) => {
+  if (event.isPrimary) drag = null; // un doigt perdu par le téléphone ne bloque rien
   drag ??= { id: event.pointerId, x: event.clientX, y: event.clientY, zoom, moved: false };
 });
 

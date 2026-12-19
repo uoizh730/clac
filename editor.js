@@ -401,6 +401,7 @@ function cancelRender() {
 function resetEditor() {
   cancelRender();
   resetDrawing();
+  resetVoiceover();
   resetVoice();
   resetTimeline();
   texts.forEach(({ sprite }) => sprite.remove());

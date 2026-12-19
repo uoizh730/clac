@@ -4,13 +4,14 @@
 
 const SHORTEST = 0.3; // s
 const timeline = byId('timeline'), timelineRows = byId('timeline-rows');
-let rows = [];        // { item, bar, range, when }
+let rows = [];        // { item, bar, range, when, wave }
 let timeHint = false; // l'explication ne s'affiche qu'une fois
 
 const clipLength = () => (Number.isFinite(clip.duration) && clip.duration > 0 ? clip.duration : 0);
 
 function timedItems() {
   return [
+    ...voiceovers.map((item, index, all) => ({ item, name: all.length > 1 ? `Voix off ${index + 1}` : 'Voix off' })),
     ...texts.map((item) => ({ item, name: item.value })),
     ...(stampOn ? [{ item: stamp, name: 'Date et heure' }] : []),
     ...(voice ? [{ item: voiceTiming, name: `Voix : ${VOICE_LIST.find(([id]) => id === voice)[1]}` }] : []),
@@ -20,14 +21,16 @@ function timedItems() {
 
 const seconds = (value) => `${value.toFixed(1).replace('.', ',').replace(',0', '')} s`;
 
-function showRow({ item, range, when }) {
+function showRow({ item, range, when, wave }) {
   const length = clipLength() || 1, [from, to] = item.span ?? [0, length];
   range.style.left = `${from / length * 100}%`;
   range.style.right = `${100 - to / length * 100}%`;
   when.textContent = item.span ? `${seconds(from)} → ${seconds(to)}` : 'Tout le temps';
+  if (wave) drawVoiceover(wave, item);
 }
 
 function openTimeline() {
+  review.classList.add('timing');
   timelineRows.replaceChildren();
   rows = timedItems().map(({ item, name }) => {
     const row = document.createElement('div');
@@ -38,11 +41,19 @@ function openTimeline() {
     label.textContent = name;
     timelineRows.append(row);
     const entry = { item, bar, range: bar.firstChild, when };
+    if (voiceovers.includes(item)) {
+      row.classList.add('spoken');
+      entry.wave = document.createElement('canvas');
+      bar.prepend(entry.wave);
+      const remove = document.createElement('button');
+      remove.textContent = 'Supprimer';
+      remove.addEventListener('click', () => removeVoiceover(item));
+      label.after(remove);
+    }
     bar.addEventListener('pointerdown', (event) => grabRange(event, entry));
     showRow(entry);
     return entry;
   });
-  review.classList.add('timing');
 }
 
 function closeTimeline() {
@@ -52,7 +63,7 @@ function closeTimeline() {
 
 // --- Glisser les bords ------------------------------------------------------
 
-let grabbed = null; // { id, entry, part, x, from, to }
+let grabbed = null; // { id, entry, part, x, from, to, start }
 
 function grabRange(event, entry) {
   const length = clipLength();
@@ -64,8 +75,9 @@ function grabRange(event, entry) {
   const near = Math.abs(x - left) < Math.abs(x - right) ? 'from' : 'to';
   const gap = Math.min(Math.abs(x - left), Math.abs(x - right));
   const inside = x > left && x < right;
-  const part = !entry.item.span || !inside || gap < Math.min(26, (right - left) / 3) ? near : 'all';
-  grabbed = { id: event.pointerId, entry, part, x: event.clientX, from, to, width: box.width, length };
+  const whole = from <= 0 && to >= length;
+  const part = whole || !inside || gap < Math.min(26, (right - left) / 3) ? near : 'all';
+  grabbed = { id: event.pointerId, entry, part, x: event.clientX, from, to, width: box.width, length, start: entry.item.start };
   entry.bar.classList.add('held');
   clip.pause();
   event.preventDefault();
@@ -76,17 +88,22 @@ window.addEventListener('pointermove', (event) => {
   const { entry, part, width, length } = grabbed;
   const shift = (event.clientX - grabbed.x) / width * length;
   let { from, to } = grabbed;
-  if (part === 'from') from = Math.min(to - SHORTEST, Math.max(0, from + shift));
-  if (part === 'to') to = Math.max(from + SHORTEST, Math.min(length, to + shift));
+  // Une voix off ne peut pas s'étirer plus loin que ce qui a été enregistré.
+  const spoken = voiceovers.includes(entry.item);
+  const first = spoken ? Math.max(0, grabbed.start) : 0;
+  const last = spoken ? Math.min(length, grabbed.start + entry.item.duration) : length;
+  if (part === 'from') from = Math.min(to - SHORTEST, Math.max(first, from + shift));
+  if (part === 'to') to = Math.max(from + SHORTEST, Math.min(last, to + shift));
   if (part === 'all') {
     const move = Math.max(-from, Math.min(length - to, shift));
     from += move;
     to += move;
+    if (spoken) entry.item.start = grabbed.start + move; // la voix se déplace avec sa zone
   }
   // Tout près du début ou de la fin, on colle au bord.
-  if (part !== 'all' && from < length * 0.02) from = 0;
-  if (part !== 'all' && to > length * 0.98) to = length;
-  entry.item.span = from <= 0 && to >= length ? null : [Math.max(0, from), to];
+  if (part !== 'all' && from < first + length * 0.02) from = first;
+  if (part !== 'all' && to > last - length * 0.02) to = last;
+  entry.item.span = !spoken && from <= 0 && to >= length ? null : [Math.max(0, from), to];
   showRow(entry);
   // L'image suit le doigt : on voit exactement le moment choisi.
   if (!clip.seeking) clip.currentTime = Math.min(length - 0.05, part === 'to' ? to : from);
@@ -95,7 +112,7 @@ window.addEventListener('pointermove', (event) => {
 for (const type of ['pointerup', 'pointercancel']) {
   window.addEventListener(type, async (event) => {
     if (event.pointerId !== grabbed?.id) return;
-    const { entry, part, from, to } = grabbed;
+    const { entry, part, from, to, start: placed } = grabbed;
     grabbed = null;
     entry.bar.classList.remove('held');
     const [start, end] = entry.item.span ?? [0, clipLength()];
@@ -103,10 +120,13 @@ for (const type of ['pointerup', 'pointercancel']) {
     if (changed) edits += 1;
     // On rejoue juste avant le moment choisi, pour voir l'effet.
     const replay = Math.max(0, part === 'to' ? end - 1 : start - 0.7);
-    if (changed && entry.item === voiceTiming) {
-      entry.bar.classList.add('busy');
-      await refreshVoice(voice, replay);
-      entry.bar.classList.remove('busy');
+    const { item } = entry, spoken = voiceovers.includes(item);
+    if (changed && (item === voiceTiming || spoken)) {
+      const full = from <= 0 && to >= clipLength();
+      await refreshRow(item, () => {
+        item.span = full && !spoken ? null : [from, to];
+        if (spoken) item.start = placed;
+      }, replay);
       return;
     }
     clip.currentTime = replay;
@@ -138,7 +158,9 @@ function followTime() {
     }
   }
   const length = clipLength();
-  if (length) for (const { bar } of rows) bar.lastChild.style.left = `${time / length * 100}%`;
+  if (!length) return;
+  for (const { bar } of rows) bar.lastChild.style.left = `${time / length * 100}%`;
+  followNarrator(time, length);
 }
 
 byId('moments').addEventListener('click', openTimeline);

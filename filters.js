@@ -2,9 +2,6 @@
 // Filtres ajoutés à droite de No face. Aucun ne modifie le visage ni le corps : on pose un objet
 // par-dessus, ou on change le décor derrière.
 
-const PERSON_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/'
-  + 'selfie_segmenter/float16/1/selfie_segmenter.tflite';
-
 const EXTRA_FILTERS = [
   {
     id: 'air',
@@ -18,42 +15,42 @@ const EXTRA_FILTERS = [
     id: 'hat',
     name: 'Chapeau',
     icon: '<path d="M2 15c3 4 17 4 20 0-2 0-3.5 .5 -4.5 .5 L16 7c-1.5 -2-3 0-4 0s-2.5 -2-4 0l-1.5  8.5 C5.5  15.5  4 15 2 15z"/>',
-    load: () => loadFaceDetector(),
+    load: () => loadVision('face'),
     paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawHat),
   },
   {
     id: 'crown',
     name: 'Couronne',
     icon: '<path d="M4 18h16l1.5 -11-5 4L12 4.5  7.5  11l-5-4z"/>',
-    load: () => loadFaceDetector(),
+    load: () => loadVision('face'),
     paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawCrown),
   },
   {
     id: 'shades',
     name: 'Lunettes de soleil',
     icon: '<path d="M2 9h20M3 9c0 5 1 7 4 7s4-3 4-5.5 M13 10.5 c0 2.5  1 5.5  4 5.5 s4-2 4-7"/>',
-    load: () => loadFaceDetector(),
+    load: () => loadVision('face'),
     paint: (c, zoomed, paint) => paintOnFaces(c, zoomed, paint, drawShades),
   },
   {
     id: 'beach',
     name: 'Plage',
     icon: '<circle cx="12" cy="9" r="4"/><path d="M2 16q2.5 -2 5 0t5 0 5 0 5 0M2 20q2.5 -2 5 0t5 0 5 0 5 0"/>',
-    load: () => loadPersonFinder(),
+    load: () => loadVision('person'),
     paint: (c) => paintElsewhere(c, drawBeach),
   },
   {
     id: 'space',
     name: 'Espace',
     icon: '<circle cx="12" cy="12" r="5"/><path d="M7.5  14.5 C2 18 2 20 5 19s13-7 15-11-1-3-4 0"/>',
-    load: () => loadPersonFinder(),
+    load: () => loadVision('person'),
     paint: (c) => paintElsewhere(c, drawSpace),
   },
   {
     id: 'city',
     name: 'Ville la nuit',
     icon: '<path d="M3 21V10h5v11M8 21V4h7v17M15 21v-9h6v9M11 8h1M11 12h1M11 16h1"/>',
-    load: () => loadPersonFinder(),
+    load: () => loadVision('person'),
     paint: (c) => paintElsewhere(c, drawCity),
   },
   {
@@ -67,13 +64,14 @@ const EXTRA_FILTERS = [
 // --- Objets posés sur la tête -----------------------------------------------
 
 /** Dessine dans un repère où la tête fait 100 de large et où 0,0 est entre les deux yeux. */
-function paintOnFaces(c, zoomed, paint, draw) {
-  if (!faceDetector) {
+function paintOnFaces(c, liveZoom, paint, draw) {
+  const zoomed = findFaces(c, liveZoom, paint);
+  if (!visionReady.face) {
     showFilterStatus('Chargement du filtre…');
     return;
   }
-  findFaces(paint);
-  const { width, height } = c.canvas, now = performance.now();
+  if (!zoomed) return; // première réponse dans un instant
+  const { width, height } = c.canvas, now = facesAt;
   let shown = 0;
   for (const { anchor, seen, vx, vy } of faces) {
     const age = now - seen;
@@ -235,66 +233,46 @@ function drawShades(c, { turn }) {
 
 // --- Autre décor, comme un fond vert ----------------------------------------
 
-let personFinder = null;
-let personLoading = null;
-let cutout = null; // { mask, maskCtx, image, alpha, person, personCtx }
+let cutout = null; // { small, mask, sent, person, at } : `sent` est l'image envoyée, `person` la personne découpée dedans
 
-function loadPersonFinder() {
-  personLoading ??= (async () => {
-    const { FilesetResolver, ImageSegmenter } = await import(`${MEDIAPIPE}/vision_bundle.mjs`);
-    personFinder = await ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks(`${MEDIAPIPE}/wasm`), {
-      baseOptions: { modelAssetPath: PERSON_MODEL, delegate: 'CPU' },
-      runningMode: 'IMAGE',
-      outputConfidenceMasks: true,
-      outputCategoryMask: false,
-    });
-  })().catch((error) => {
-    personLoading = null;
-    throw error;
-  });
-  return personLoading;
+/** La personne est découpée dans l'image même qui a servi à la trouver : le contour tombe toujours juste. */
+function cutPerson(pixels, now) {
+  const { mask, sent, person } = cutout;
+  mask.putImageData(new ImageData(pixels, 256, 256), 0, 0);
+  person.globalCompositeOperation = 'copy';
+  person.imageSmoothingQuality = 'high';
+  person.drawImage(mask.canvas, 0, 0, person.canvas.width, person.canvas.height);
+  person.globalCompositeOperation = 'source-in';
+  person.drawImage(sent.canvas, 0, 0);
+  cutout.at = now;
 }
 
 function paintElsewhere(c, drawScene) {
-  const { width, height } = c.canvas;
-  if (!personFinder) {
+  const { width, height } = c.canvas, now = performance.now();
+  if (!visionReady.person) {
     showFilterStatus('Chargement du filtre…');
     return;
   }
-  if (!cutout) {
-    const mask = makeCanvas(256, 256), person = makeCanvas(width, height);
-    const maskCtx = mask.getContext('2d');
-    cutout = {
-      mask, maskCtx, person, personCtx: person.getContext('2d'),
-      image: maskCtx.createImageData(256, 256), alpha: new Float32Array(256 * 256),
-    };
+  cutout ??= {
+    small: makeSender(256, 256),
+    mask: makeCanvas(256, 256).getContext('2d'),
+    sent: makeCanvas(width, height).getContext('2d', { alpha: false }),
+    person: makeCanvas(width, height).getContext('2d'),
+    at: -Infinity,
+  };
+  const old = now - cutout.at > 1000;
+  if (canAsk()) {
+    cutout.sent.drawImage(c.canvas, 0, 0);
+    cutout.small.c.drawImage(c.canvas, 0, 0, 256, 256);
+    ask('person', cutout.small, now, old, cutPerson);
   }
-  const { mask, maskCtx, image, alpha, person, personCtx } = cutout;
-  squareCtx.drawImage(c.canvas, 0, 0, 256, 256);
-  const result = personFinder.segment(square);
-  const found = result.confidenceMasks[0].getAsFloat32Array();
-  for (let i = 0; i < alpha.length; i += 1) {
-    // Un peu de mémoire d'une image à l'autre : les bords ne tremblent pas.
-    alpha[i] += (found[i] - alpha[i]) * 0.65;
-    const part = Math.min(1, Math.max(0, (alpha[i] - 0.4) / 0.35));
-    image.data[i * 4 + 3] = part * part * (3 - 2 * part) * 255;
-  }
-  result.close();
-  maskCtx.putImageData(image, 0, 0);
-
-  personCtx.globalCompositeOperation = 'copy';
-  personCtx.imageSmoothingQuality = 'high';
-  personCtx.drawImage(mask, 0, 0, width, height);
-  personCtx.globalCompositeOperation = 'source-in';
-  personCtx.drawImage(c.canvas, 0, 0);
-
+  if (now - cutout.at > 1000) return; // première réponse dans un instant
   c.save();
-  drawScene(c, performance.now() / 1000);
+  drawScene(c, now / 1000);
   c.restore();
-  c.drawImage(person, 0, 0);
+  c.drawImage(cutout.person.canvas, 0, 0);
   showFilterStatus('');
 }
-
 /** Suite de nombres toujours identique : le décor ne change pas d'une image à l'autre. */
 function steadyRandom(seed) {
   let value = seed;
