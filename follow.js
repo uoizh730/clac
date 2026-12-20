@@ -29,8 +29,8 @@ function seeFrame(paint) {
       half[n] = (full[i] + full[i + 1] + full[i + TINY_W] + full[i + TINY_W + 1]) / 4;
     }
   }
-  const frame = { time: now, facing, levels: [{ g: full, w: TINY_W, h: TINY_H, scale: 1 }, { g: half, w: TINY_W / 2, h: TINY_H / 2, scale: 2 }] };
-  if (seenFrames.at(-1)?.facing !== facing || now - seenFrames.at(-1).time > 500) seenFrames = [];
+  const frame = { time: now, facing: cameraKey(), levels: [{ g: full, w: TINY_W, h: TINY_H, scale: 1 }, { g: half, w: TINY_W / 2, h: TINY_H / 2, scale: 2 }] };
+  if (seenFrames.at(-1)?.facing !== frame.facing || now - seenFrames.at(-1).time > 500) seenFrames = [];
   seenFrames.push(frame);
   if (seenFrames.length > 40) seenFrames.shift();
   const spent = performance.now() - now;

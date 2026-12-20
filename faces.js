@@ -166,7 +166,7 @@ function askFaces(frame, paint) {
     return { id: face.id, x: x - face.w * size / 2, y: y - face.h * size / 2, w: face.w * size, h: face.h * size };
   });
   ask('face', probe, frame.time, frame.time - facesAt > 700, (found, at) => {
-    if (frame.facing !== facing) return; // l'autre caméra est arrivée entre-temps
+    if (frame.facing !== cameraKey()) return; // l'autre caméra est arrivée entre-temps
     facesAt = at;
     faces = found;
     const next = new Map();
@@ -281,8 +281,12 @@ function paintNoFace(c, zoomed, paint) {
 function paintCameraFilter(c, zoomed, paint) {
   try {
     watchPace(cameraFilter > 0 || choosing());
-    CAMERA_FILTERS[cameraFilter].paint?.(c, zoomed, paint);
-    keepWarm(paint);
+    const filter = CAMERA_FILTERS[cameraFilter];
+    // En ×0,5 les visages sont cherchés dans toute la largeur. Le dessin 3D, lui, garde l'angle de l'objectif normal.
+    const whole = (into, w, h, z) => paint(into, w, h, z * lensZoom);
+    if (filter.id === 'air') filter.paint(c, zoomed, paint);
+    else filter.paint?.(c, zoomed / lensZoom, whole);
+    keepWarm(whole);
   } catch (error) {
     console.error(error); // un filtre en panne ne doit pas arrêter la caméra
   }

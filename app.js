@@ -24,8 +24,8 @@ let opening = false;
 
 // --- Caméra ---------------------------------------------------------------
 
-const videoConstraints = (mode) => ({
-  facingMode: { ideal: mode },
+const videoConstraints = (mode, wide = mode === facing && lensZoom < 1) => ({
+  ...(wide ? { deviceId: { exact: wideCameraId } } : { facingMode: { ideal: mode } }),
   width: { ideal: 1920 },
   height: { ideal: 1080 },
   frameRate: { ideal: 30 },
@@ -33,7 +33,7 @@ const videoConstraints = (mode) => ({
 
 /** Ouvre une caméra, et le micro avec. Sur iPhone, rouvrir une caméra peut couper le micro
  *  déjà ouvert sans le signaler : on en reprend donc un neuf à chaque fois. */
-async function openCamera(mode) {
+async function openCamera(mode, { wide = false, keepZoom = false } = {}) {
   if (opening) return;
   opening = true;
   try {
@@ -41,7 +41,7 @@ async function openCamera(mode) {
     videoTrack?.stop();
     videoTrack = null;
 
-    const video = videoConstraints(mode);
+    const video = videoConstraints(mode, wide);
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video, audio: microphoneConstraints() });
@@ -61,7 +61,8 @@ async function openCamera(mode) {
 
     const track = stream.getVideoTracks()[0];
     facing = mode;
-    setZoom(1);
+    lensZoom = wide ? WIDE_ZOOM : 1;
+    if (!keepZoom) setZoom(1);
     shownZoom = 1;
     videoTrack = track;
     track.addEventListener('ended', reopenIfNeeded);
@@ -211,6 +212,7 @@ async function start() {
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
     await openCamera(facing);
+    findWideCamera();
     denials = 0;
     if (state === 'starting') state = 'idle';
   } catch (error) {
@@ -279,16 +281,53 @@ function reopenIfNeeded() {
 let zoom = 1;       // demandé par le doigt
 let shownZoom = 1;  // affiché, il le rattrape en douceur
 
+// Objectif ultra grand-angle : une autre caméra arrière, ouverte seulement quand on descend à ×0,5.
+const WIDE_ZOOM = 0.5;
+let wideCameraId = null;   // null : ce téléphone n'en a pas
+let lensZoom = 1;          // zoom de l'objectif ouvert quand son image n'est pas recadrée
+let wideRefusedAt = -Infinity;
+
+/** Objectif ouvert en ce moment : les filtres recommencent leur suivi quand il change. */
+const cameraKey = () => `${facing} ${lensZoom}`;
+const canGoWide = () => facing === 'environment' && wideCameraId !== null;
+
+async function findWideCamera() {
+  const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  wideCameraId = devices.find(({ kind, label }) => (
+    kind === 'videoinput' && /ultra/i.test(label) && !/front|avant/i.test(label)))?.deviceId || null;
+}
+
+/** Ouvre l'objectif qui va avec le zoom demandé. L'image garde le même cadrage pendant le changement. */
+async function matchLens() {
+  const wide = zoom < 1;
+  if (wide === lensZoom < 1 || opening || !videoTrack || (state !== 'idle' && state !== 'recording')) return;
+  if (!wide && shownZoom < 0.97) return; // le recadrage finit d'abord de rejoindre l'autre objectif
+  try {
+    await openCamera('environment', { wide, keepZoom: true });
+    updateLight();
+  } catch {
+    if (wide) wideCameraId = null;
+    start();
+  }
+}
+
 function setZoom(value) {
-  zoom = Math.min(MAX_ZOOM, Math.max(1, value));
+  zoom = value < 1 && canGoWide() ? WIDE_ZOOM : Math.min(MAX_ZOOM, Math.max(1, value));
   $('zoom').textContent = `${zoom.toFixed(1).replace('.', ',')}×`;
-  $('zoom').classList.toggle('visible', zoom > 1.05);
+  $('zoom').classList.toggle('visible', zoom > 1.05 || zoom < 1);
 }
 
 /** Zoom après un glissement vertical de `up` px vers le haut, en partant de `from`. */
 function zoomByDrag(from, up) {
   const distance = Math.sign(up) * Math.max(0, Math.abs(up) - DRAG_THRESHOLD);
-  setZoom(from * 2 ** (distance / ZOOM_DOUBLE));
+  const value = from * 2 ** (distance / ZOOM_DOUBLE);
+  // Pas d'image entre les deux objectifs : on saute de l'un à l'autre, sans hésiter au milieu.
+  const wide = value < (zoom < 1 ? 0.7 : 0.85);
+  if (wide && from <= 1 && !canGoWide() && performance.now() - wideRefusedAt > 4000) {
+    wideRefusedAt = performance.now();
+    toast(facing === 'user' ? 'Pas de ×0,5 sur la caméra avant' : 'Pas d’objectif ×0,5 sur ce téléphone');
+  }
+  setZoom(wide ? WIDE_ZOOM : Math.max(1, value));
 }
 
 let newFrame = false;
@@ -325,14 +364,16 @@ function draw() {
     return;
   }
 
-  shownZoom += (zoom - shownZoom) * 0.35;
+  matchLens();
+  if (!videoTrack) return;
+  shownZoom += (Math.max(zoom, lensZoom) - shownZoom) * 0.35;
   paintCamera(ctx, view.width, view.height, shownZoom);
   paintCameraFilter(ctx, shownZoom, paintCamera);
 }
 
 function paintCamera(c, width, height, zoomed) {
   const w = source.videoWidth, h = source.videoHeight;
-  const scale = Math.max(width / w, height / h) * zoomed;
+  const scale = Math.max(width / w, height / h) * zoomed / lensZoom;
   const dw = w * scale, dh = h * scale;
   c.save();
   if (facing === 'user' && MIRROR_SELFIE) {
@@ -362,7 +403,7 @@ async function focusAt(event) {
   void ring.offsetWidth; // relance l'animation
   ring.classList.add('visible');
 
-  const centered = (value) => 0.5 + (value - 0.5) / shownZoom;
+  const centered = (value) => 0.5 + (value - 0.5) / shownZoom * lensZoom;
   let px = centered(x / box.width);
   if (facing === 'user' && MIRROR_SELFIE) px = 1 - px;
   await videoTrack.applyConstraints({
