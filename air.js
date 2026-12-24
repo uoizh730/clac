@@ -253,7 +253,7 @@ function currentPose() {
 
 function pointInRoom({ m, at }, x, y, zoomed) {
   const f = lenses[facing].focal * 1920 * zoomed;
-  const ray = [(x - 540) / f, (960 - y) / f, forward()];
+  const ray = [(x - steady.x - 540) / f, (960 + steady.y - y) / f, forward()];
   const length = Math.hypot(...ray);
   return toRoom(m, ray.map((value) => value / length)).map((value, i) => value + at[i]);
 }
@@ -262,7 +262,7 @@ function onScreen({ m, at }, point, zoomed) {
   const [x, y, z] = toPhone(m, [point[0] - at[0], point[1] - at[1], point[2] - at[2]]), depth = z * forward();
   if (depth < 0.08) return null; // derrière nous
   const f = lenses[facing].focal * 1920 * zoomed;
-  return { x: 540 + x / depth * f, y: 960 - y / depth * f, depth };
+  return { x: 540 + x / depth * f + steady.x, y: 960 - y / depth * f + steady.y, depth };
 }
 
 function addAirPoint(pose, zoomed) {
@@ -290,12 +290,12 @@ function airMove(event, start) {
     airStroke = { color, size: AIR_SIZES[size], brush: AIR_BRUSHES[brush], points: [] };
     airStrokes.push(airStroke);
     airFinger = place(start.x, start.y);
-    addAirPoint(pose, shownZoom);
+    addAirPoint(pose, viewZoom);
     showAirTools();
   }
   for (const one of event.getCoalescedEvents?.().concat(event) ?? [event]) {
     airFinger = place(one.clientX, one.clientY);
-    addAirPoint(pose, shownZoom);
+    addAirPoint(pose, viewZoom);
   }
   return true;
 }

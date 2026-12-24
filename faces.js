@@ -261,7 +261,7 @@ function paintNoFace(c, zoomed, paint) {
     const grow = 1.06 + Math.min(0.25, travel / face.w) + Math.min(0.12, (facesAt - face.seen) / 5000);
     const outline = face.points.map(({ x, y }) => {
       const at = carried(motion, cx + (x - cx) * grow, cy + (y - cy) * grow);
-      return { x: width / 2 + (at.x - width / 2) * zoomed, y: height / 2 + (at.y - height / 2) * zoomed };
+      return { x: width / 2 + (at.x - width / 2) * zoomed + steady.x, y: height / 2 + (at.y - height / 2) * zoomed + steady.y };
     });
     const xs = outline.map(({ x }) => x), ys = outline.map(({ y }) => y);
     const left = Math.min(...xs), top = Math.min(...ys), w = Math.max(...xs) - left, h = Math.max(...ys) - top;

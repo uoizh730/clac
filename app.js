@@ -367,15 +367,23 @@ function draw() {
   matchLens();
   if (!videoTrack) return;
   shownZoom += (Math.max(zoom, lensZoom) - shownZoom) * 0.35;
-  paintCamera(ctx, view.width, view.height, shownZoom);
-  paintCameraFilter(ctx, shownZoom, paintCamera);
+  viewZoom = Math.max(shownZoom, lensZoom * STEADY_CROP);
+  try {
+    holdSteady(viewZoom);
+  } catch (error) {
+    console.error(error); // le stabilisateur en panne ne doit pas arrêter la caméra
+    steady = { x: 0, y: 0 };
+  }
+  paintCamera(ctx, view.width, view.height, viewZoom, steady);
+  paintCameraFilter(ctx, viewZoom, paintCamera);
 }
 
-function paintCamera(c, width, height, zoomed) {
+function paintCamera(c, width, height, zoomed, shift = { x: 0, y: 0 }) {
   const w = source.videoWidth, h = source.videoHeight;
   const scale = Math.max(width / w, height / h) * zoomed / lensZoom;
   const dw = w * scale, dh = h * scale;
   c.save();
+  c.translate(shift.x * width / 1080, shift.y * height / 1920);
   if (facing === 'user' && MIRROR_SELFIE) {
     c.translate(width, 0);
     c.scale(-1, 1);
@@ -403,7 +411,7 @@ async function focusAt(event) {
   void ring.offsetWidth; // relance l'animation
   ring.classList.add('visible');
 
-  const centered = (value) => 0.5 + (value - 0.5) / shownZoom * lensZoom;
+  const centered = (value) => 0.5 + (value - 0.5) / viewZoom * lensZoom;
   let px = centered(x / box.width);
   if (facing === 'user' && MIRROR_SELFIE) px = 1 - px;
   await videoTrack.applyConstraints({

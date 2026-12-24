@@ -78,7 +78,7 @@ function paintOnFaces(c, zoomed, paint, draw) {
     shown += 1;
     const motion = motionOf(track), at = carried(motion, anchor.x, anchor.y);
     c.save();
-    c.translate(width / 2 + (at.x + slip.x - width / 2) * zoomed, height / 2 + (at.y + slip.y - height / 2) * zoomed);
+    c.translate(width / 2 + (at.x + slip.x - width / 2) * zoomed + steady.x, height / 2 + (at.y + slip.y - height / 2) * zoomed + steady.y);
     c.rotate(anchor.angle + Math.atan2(motion.q, motion.p));
     const size = anchor.w * Math.hypot(motion.p, motion.q) * zoomed / 100;
     c.scale(size, size);

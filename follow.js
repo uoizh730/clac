@@ -10,6 +10,19 @@ let seenFrames = []; // { time, facing, levels } : les dernières images, la plu
 let seeCost = 0;     // ms pour lire une petite image
 let seeNext = 0;     // pas de nouvelle lecture avant : lire ne doit jamais prendre plus d'un quart du temps
 
+/** Image en gris, et la même deux fois plus petite. */
+function grayLevels(data, w, h) {
+  const full = new Float32Array(w * h), half = new Float32Array(w * h / 4);
+  for (let i = 0; i < full.length; i += 1) full[i] = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11;
+  for (let y = 0, n = 0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2, n += 1) {
+      const i = y * w + x;
+      half[n] = (full[i] + full[i + 1] + full[i + w] + full[i + w + 1]) / 4;
+    }
+  }
+  return [{ g: full, w, h, scale: 1 }, { g: half, w: w / 2, h: h / 2, scale: 2 }];
+}
+
 /** Garde une copie minuscule de l'image affichée. Renvoie null si le téléphone est lent et qu'on saute cette image. */
 function seeFrame(paint) {
   const now = performance.now();
@@ -21,15 +34,7 @@ function seeFrame(paint) {
   paint(smallCtx, TINY_W * 4, TINY_H * 4, 1);
   tinyCtx.drawImage(smallCtx.canvas, 0, 0, TINY_W, TINY_H);
   const { data } = tinyCtx.getImageData(0, 0, TINY_W, TINY_H);
-  const full = new Float32Array(TINY_W * TINY_H), half = new Float32Array(TINY_W * TINY_H / 4);
-  for (let i = 0; i < full.length; i += 1) full[i] = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11;
-  for (let y = 0, n = 0; y < TINY_H; y += 2) {
-    for (let x = 0; x < TINY_W; x += 2, n += 1) {
-      const i = y * TINY_W + x;
-      half[n] = (full[i] + full[i + 1] + full[i + TINY_W] + full[i + TINY_W + 1]) / 4;
-    }
-  }
-  const frame = { time: now, facing: cameraKey(), levels: [{ g: full, w: TINY_W, h: TINY_H, scale: 1 }, { g: half, w: TINY_W / 2, h: TINY_H / 2, scale: 2 }] };
+  const frame = { time: now, facing: cameraKey(), levels: grayLevels(data, TINY_W, TINY_H) };
   if (seenFrames.at(-1)?.facing !== frame.facing || now - seenFrames.at(-1).time > 500) seenFrames = [];
   seenFrames.push(frame);
   if (seenFrames.length > 40) seenFrames.shift();
