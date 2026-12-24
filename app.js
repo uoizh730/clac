@@ -367,7 +367,7 @@ function draw() {
   matchLens();
   if (!videoTrack) return;
   shownZoom += (Math.max(zoom, lensZoom) - shownZoom) * 0.35;
-  viewZoom = Math.max(shownZoom, lensZoom * STEADY_CROP);
+  viewZoom = Math.max(shownZoom, lensZoom);
   try {
     holdSteady(viewZoom);
   } catch (error) {

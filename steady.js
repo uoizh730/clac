@@ -2,18 +2,22 @@
 // Stabilisateur : mesure de combien l'image a bougé depuis la précédente, sépare le tremblement de la main
 // du mouvement voulu, et décale l'image dans l'autre sens. La marge vient du zoom : plus on zoome, plus il y en a.
 
-const STEADY_CROP = 1.05; // sans zoom, on rogne un tout petit peu les bords pour pouvoir décaler l'image
+// Seulement en zoomant avec la caméra arrière : sans zoom et en selfie, l'image n'est jamais décalée,
+// sinon elle bougerait quand le téléphone est posé et que quelqu'un passe devant.
+const STEADY_FROM = 1.5, STEADY_FULL = 2; // il arrive en douceur entre ces deux zooms
 const STEADY_W = 90, STEADY_H = 160, STEADY_PIXEL = 1080 / STEADY_W;
 const STEADY_SIGHT = 2;   // on mesure au plus à ×2 : à fort zoom, l'image saute trop loin pour être suivie
 const STEADY_REACH = 45;  // au-delà (en pixels sans zoom), c'est un mouvement voulu : l'image suit
 const STEADY_BUDGET = 22; // ms par image, sur 33 : au-delà, la vidéo perdrait des images et on s'arrête un moment
 
 let steady = { x: 0, y: 0 }; // décalage de l'image affichée, en pixels de 1080 x 1920
-let viewZoom = STEADY_CROP;  // zoom réel de l'image affichée, bords rognés compris
+let viewZoom = 1;            // zoom de l'image affichée
 let steadyTiny = null, steadySmall = null;
 let steadyLast = null;       // { frame, sight, at } : image précédente, et où en était le décor
 let steadyRef = null;        // image à laquelle on compare : la même plusieurs fois de suite, pour ne pas dériver
-let steadyMove = STAY;
+const RESTING = { ...STAY, resting: true, doubt: 0 }; // au départ, le téléphone est supposé posé
+let steadyMove = RESTING;
+let steadyCalm = null;       // { zones, sight, age } : image gardée à part, pour voir si le décor est immobile
 let steadyPath = { x: 0, y: 0 }; // trajet adouci
 let steadySpeed = { x: 0, y: 0 }; // vitesse du geste voulu, en pixels par seconde, sans le tremblement
 let steadyCost = 0;
@@ -114,12 +118,12 @@ const zoneSeen = new Float32Array(100), zoneSpot = new Int16Array(100);
 
 /** Mouvement du décor depuis l'image de référence, ou null si rien ne ressort clairement. */
 function steadyMotion(ref, frame, start) {
-  const seen = [];
+  const seen = [], from = start.guess ?? start;
   let all = 0;
   for (const zone of ref.zones) {
     all += zone.weight;
     const { dx, dy, weight } = zone;
-    const at = followZone(zone, frame, start.x + start.a * dx - start.b * dy, start.y + start.b * dx + start.a * dy);
+    const at = followZone(zone, frame, from.x + from.a * dx - from.b * dy, from.y + from.b * dx + from.a * dy);
     zone.still = at && Math.hypot(at.x, at.y) < STILL ? (zone.still ?? 0) + 1 : 0;
     if (at) seen.push({ x: at.x, y: at.y, dx, dy, weight });
   }
@@ -130,17 +134,35 @@ function steadyMotion(ref, frame, start) {
   // Téléphone posé : une partie du décor n'a pas bougé du tout depuis plusieurs images.
   const held = ref.zones.reduce((most, zone) => Math.max(most, zone.still), 0);
   const pairs = ref.zones.filter((zone) => zone.still >= STILL_FRAMES).length;
-  if (pairs >= 2 || held >= STILL_FRAMES * 1.5 || (start.resting && held >= 3)) return { ...STAY, resting: true, doubt: 0 };  // Il était posé et le décor est caché : on ne croit qu'il bouge que si presque toute l'image le dit, ou si ça dure.
+  if (pairs >= 2 || held >= STILL_FRAMES * 1.5 || (start.resting && held >= 3)) return { ...STAY, resting: true, doubt: 0 };
+
+  // Posé, mais le décor est caché : il ne bouge que si presque toute l'image le dit, plusieurs fois de suite.
   if (start.resting) {
     const doubt = start.doubt + 1, moved = commonMotion(seen, share, near, STAY, false);
-    // Image entièrement changée, ou doute qui dure : au bout d'un moment, on repart de zéro.
-    const lost = doubt > 150 || (doubt > 75 && seen.reduce((sum, one) => sum + one.weight, 0) < all * 0.3);
-    if (!lost && (doubt < 5 || !moved || moved.agree < (doubt < 75 ? 0.65 : 0.4))) return { ...STAY, resting: true, doubt };
-    return null; // repris en main : on repart de l'image d'avant
+    const agreed = moved?.agree >= 0.65, before = start.sure ?? 0;
+    // La main repasse sans cesse par son point de départ : une image sans écart n'efface pas les autres.
+    const sure = !agreed ? Math.max(0, before - 2) : Math.hypot(moved.x, moved.y) > 0.5 ? before + 1 : before;
+    // Repris en main : on repart de l'image d'avant.
+    return sure < 5 ? { ...STAY, resting: true, doubt, sure, guess: agreed ? moved : null } : null;
   }
-
   // Sinon, on part du décor resté presque en place s'il y en a, ou du mouvement que le plus de zones partagent.
   return commonMotion(seen, share, near, start, share(start, 0.15) >= CALM_SHARE);
+}
+
+/** Vrai si deux zones n'ont pas bougé du tout depuis plusieurs images : à la main, ça n'arrive pas. */
+function decorStill(frame, sight) {
+  if (!steadyCalm || steadyCalm.sight !== sight || ++steadyCalm.age > 20) {
+    steadyCalm = { zones: steadyZones(frame), sight, age: 0 };
+    return false;
+  }
+  let still = 0;
+  for (const zone of steadyCalm.zones) {
+    if (zone.lost) continue;
+    const at = followZone(zone, frame, 0, 0);
+    zone.lost = !at || Math.hypot(at.x, at.y) >= STILL;
+    if (!zone.lost) still += 1;
+  }
+  return still >= 2 && steadyCalm.age >= STILL_FRAMES;
 }
 
 function commonMotion(seen, share, near, start, calm) {
@@ -190,26 +212,36 @@ function steadyLook(zoomed) {
 
 /** Appelé avant de dessiner chaque image : met `steady` à jour. */
 function holdSteady(zoomed) {
+  const strength = facing === 'user' ? 0 : Math.max(0, Math.min(1, (zoomed - STEADY_FROM) / (STEADY_FULL - STEADY_FROM)));
+  if (!strength) {
+    steady = { x: 0, y: 0 };
+    steadyLast = steadyRef = steadyCalm = null;
+    return;
+  }
   const now = performance.now(), rel = zoomed / lensZoom, key = cameraKey(), sight = Math.min(rel, STEADY_SIGHT);
   if (!steadyLast || steadyLast.key !== key || now - steadyLast.time > 400) {
-    steadyLast = steadyRef = null;
+    steadyLast = steadyRef = steadyCalm = null;
     steadyPath = { x: 0, y: 0 };
     steadySpeed = { x: 0, y: 0 };
-    steadyMove = STAY;
+    steadyMove = RESTING;
   }
   let at = steadyLast?.at ?? { x: 0, y: 0 }, frame = null;
   if (now >= steadyRest) {
     frame = steadyLook(sight * lensZoom);
+    if (!steadyMove.resting && decorStill(frame, sight)) {
+      steadyRef = null; // on vient de le poser
+      steadyMove = RESTING;
+    }
     if (steadyMove.resting && steadyLast?.frame && steadyLast.sight !== sight) {
       steadyRef = null; // téléphone posé et zoom en cours : seul le zoom change l'image
     } else if (steadyLast?.frame) {
       const far = Math.hypot(steadyMove.x, steadyMove.y) > 5;
       // Téléphone posé : on garde longtemps la même référence, pour ne pas dériver avec ce qui bouge devant.
-      if (!steadyRef || far || steadyRef.sight !== sight || ++steadyRef.age > (steadyMove.doubt ? Infinity : steadyMove.resting ? 240 : 20)) {
+      if (!steadyRef || far || steadyRef.sight !== sight || ++steadyRef.age > (steadyMove.doubt ? 30 : steadyMove.resting ? 240 : 20)) {
         // Zoom en cours : le décor grossit depuis la dernière image, ce n'est pas un mouvement.
         const grown = steadyLast.sight ? sight / steadyLast.sight - 1 : 0;
         steadyRef = { zones: steadyZones(steadyLast.frame), at: steadyLast.at, sight: steadyLast.sight, age: 0 };
-        steadyMove = { ...STAY, a: grown, resting: steadyMove.resting, doubt: steadyMove.doubt };
+        steadyMove = { ...STAY, a: grown, resting: steadyMove.resting, doubt: steadyMove.doubt, sure: steadyMove.sure };
       }
       const found = steadyMotion(steadyRef, frame, steadyMove);
       if (found) {
@@ -245,6 +277,6 @@ function holdSteady(zoomed) {
   x = Math.max(-roomX, Math.min(roomX, x * keep));
   y = Math.max(-roomY, Math.min(roomY, y * keep));
   steadyPath = { x: at.x + x, y: at.y + y };
-  steady = { x: x * rel, y: y * rel };
+  steady = { x: x * rel * strength, y: y * rel * strength };
   steadyLast = { frame, at, key, sight, time: now };
 }
